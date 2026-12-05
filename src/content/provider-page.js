@@ -1,5 +1,5 @@
 (() => {
-  const CONTENT_SCRIPT_VERSION = "0.5.4-driver.22";
+  const CONTENT_SCRIPT_VERSION = "0.5.5-driver.22";
   const {
     assistantSnapshot,
     classifyProviderResponseError,

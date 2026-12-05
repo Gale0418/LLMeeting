@@ -4,7 +4,7 @@ import { DebateEngine } from "../src/background/debateEngine.js";
 import { originalRecoveryPrompt } from "../src/shared/recoveryPrompts.js";
 import { copyOriginalPrompt, recoveryPromptControls } from "../src/sidepanel/recoveryPrompt.js";
 
-const PROVIDER_CONTENT_VERSION = "0.5.4-driver.22";
+const PROVIDER_CONTENT_VERSION = "0.5.5-driver.22";
 
 function createChromeMock({ failSummaryProvider, failSubmit = [], failRead = [], serverOverload = [], pendingReads = [], pauseFirstRead, pauseFirstReadProvider, pauseReadPhase = "first-round", navigateAfterConversationRead = "", navigateAfterConversationReadiness = "", pendingAfterConversationReadiness = "", navigateAfterSubmit = {}, transitionOnSubmit = {}, transitionOnRead = {}, initialUrl = "chrome://newtab/", initialCurrentState, conversationReplies = {} } = {}) {
   const tabs = new Map();
