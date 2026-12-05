@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { DebateEngine } from "../src/background/debateEngine.js";
-import { buildContinuationDraft, isRecoverableReply, MAX_MANUAL_REPLY_CHARS, pendingReplyRepairs } from "../src/shared/meetingRecovery.js";
+import { isRecoverableReply, MANUAL_REPLY_LIMIT_MESSAGE, MAX_MANUAL_REPLY_CHARS, pendingReplyRepairs } from "../src/shared/meetingRecovery.js";
+import { buildMeetingExport } from "../src/background/meetingArchive.js";
 import { PROVIDERS, isProviderId, normalizeProviderIds, providerLabel } from "../src/shared/providers.js";
 import { shouldShowChatControls } from "../src/sidepanel/modeRules.js";
 import { boundRecoveryPrompts, forgetRecoveryPrompt } from "../src/shared/recoveryPrompts.js";
@@ -73,6 +74,22 @@ test("manual repair refuses a stale meeting, changed slot, non-error, or oversiz
   assert.throws(() => engine.repairProviderReply(request), /不是故障回覆/);
 });
 
+test("manual replies accept the shared 250,000 UTF-16-unit boundary and reject the next unit", () => {
+  const engine = failedMeeting();
+  const before = engine.snapshot();
+  const content = "x".repeat(MAX_MANUAL_REPLY_CHARS);
+  engine.repairProviderReply({ provider: "chatgpt", phase: "critique-7", content,
+    expectedContent: before.critiqueRounds[6].chatgpt, sessionId: before.sessionId });
+  assert.equal(engine.snapshot().critiqueRounds[6].chatgpt.length, 250000);
+
+  const tooLong = failedMeeting();
+  const state = tooLong.snapshot();
+  assert.throws(() => tooLong.repairProviderReply({ provider: "chatgpt", phase: "critique-7",
+    content: "x".repeat(MAX_MANUAL_REPLY_CHARS + 1), expectedContent: state.critiqueRounds[6].chatgpt,
+    sessionId: state.sessionId }), error => error.message === MANUAL_REPLY_LIMIT_MESSAGE);
+  assert.equal(tooLong.snapshot().critiqueRounds[6].chatgpt, state.critiqueRounds[6].chatgpt);
+});
+
 test("first-round manual repair supports legacy snapshots and anonymous speaker names", () => {
   const engine = new DebateEngine(["chatgpt", "grok"], "grok", 1, { summaryStrategy: "allAnonymous" });
   engine.start("test");
@@ -87,20 +104,8 @@ test("first-round manual repair supports legacy snapshots and anonymous speaker 
   assert.ok(restored.snapshot().sessionId);
 });
 
-test("continuation copies each successful reply once, retains user's words, and rejects empty/oversized drafts", () => {
-  const replies = [{ ok: true, provider: "chatgpt", content: "完整 GPT 回答\n最後一句" },
-    { ok: false, provider: "grok", error: "失敗" }, { ok: true, provider: "gemini", content: "完整 Gemini 回答" }];
-  const draft = buildContinuationDraft(replies, "我的新想法");
-  assert.equal(draft.split("完整 GPT 回答").length - 1, 1);
-  assert.ok(draft.includes("最後一句") && draft.endsWith("我的新想法"));
-  assert.ok(!draft.includes("失敗"));
-  assert.equal(buildContinuationDraft(replies, "我的新想法"), draft);
-  assert.throws(() => buildContinuationDraft([]), /沒有可接續/);
-  assert.throws(() => buildContinuationDraft([{ ok: true, provider: "chatgpt", content: "a".repeat(60000) }]), /超過/);
-});
-
 const source = await readFile("src/background/service-worker.js", "utf8");
-const recoverySource = source.slice(source.indexOf("function matchesLinkedTabBinding"), source.indexOf("function validateNextRound"));
+const recoverySource = source.slice(source.indexOf("async function assertLinkedTabBindingsCurrent"), source.indexOf("function validateNextRound"));
 
 test("automatic resume rejects cancelled tokens or a cleared pause before changing state", async () => {
   const body = source.slice(source.indexOf("async function resumeRepairedMeeting"), source.indexOf("function recordProviderResult"));
@@ -139,11 +144,12 @@ test("reading state cannot overwrite a completed auto-resume with an older busy 
 
 function runtimeHarness(overrides = {}) {
   const context = vm.createContext({
-    DebateEngine, PROVIDERS, isProviderId, normalizeProviderIds, providerLabel, isRecoverableReply, MAX_MANUAL_REPLY_CHARS, pendingReplyRepairs, forgetRecoveryPrompt,
+    DebateEngine, PROVIDERS, isProviderId, normalizeProviderIds, providerLabel, isRecoverableReply, MANUAL_REPLY_LIMIT_MESSAGE, MAX_MANUAL_REPLY_CHARS, pendingReplyRepairs, forgetRecoveryPrompt,
     runtimeState: { transcript: failedMeeting().snapshot(), errors: [], busy: false, mode: "fast", summary: "舊總結", summaries: { chatgpt: "舊總結" } },
     runController: { assertCurrent() {} },
     getCurrentActiveTab: async () => ({ id: 99 }),
     restoreActiveTab: async () => {}, activateProviderTabForReadiness: async () => {},
+    delay: async () => {},
     ensureProviderContentScript: async () => {}, providerRpc: (promise) => promise,
     engine: null,
     publishState: async (_token, _operation, options) => {
@@ -151,15 +157,60 @@ function runtimeHarness(overrides = {}) {
       return true;
     },
     critiqueRoundFromPhase: (phase) => Number(phase.split("-")[1] || 1), READINESS_TIMEOUT_MS: 15000,
+    LINKED_TAB_LOAD_TIMEOUT_MS: 30000,
     isProviderTabReady: () => true, isProviderLoginTab: () => false,
+    urlMatchesPatternForReadiness: (url, pattern) => {
+      const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+      return new RegExp(`^${escaped}$`).test(url);
+    },
     isRunCancelledError: (error) => error.code === "RUN_CANCELLED",
-    chrome: { tabs: { get: async (id) => ({ id, url: "https://chatgpt.com/", status: "complete" }),
+    chrome: { tabs: { get: async (id) => ({ id, url: "https://chatgpt.com/", status: "complete" }), update: async () => {},
       sendMessage: async () => ({ ok: true, content: "目前的完整回答" }) } },
     ...overrides,
   });
   vm.runInContext(recoverySource, context);
   return context;
 }
+
+test("a long ChatGPT repair preserves its tail in worker export and later Chrome fallback writes", async () => {
+  const transcript = failedMeeting().snapshot();
+  const response = `${"ChatGPT 長回答段落。".repeat(12000)}\n最後一段保留完整尾句。`;
+  assert.ok(response.length > 12000 && response.length < MAX_MANUAL_REPLY_CHARS);
+  let persisted;
+  const context = runtimeHarness({
+    runtimeState: { transcript, errors: [], busy: false, status: "waiting_for_user", phase: "waiting_for_user",
+      mode: "fast", summary: "舊總結", summaries: { chatgpt: "舊總結" } },
+    lifecycleRevision: 1, controlOperation: null, pendingArchiveEvents: [], archiveStatus: "saved",
+    stateWithLiveReplySlots: state => state,
+    isSessionExpired: () => false,
+    runController: { assertCurrent() {}, isCurrent: () => true },
+    enqueueStateStorage: work => work(),
+    meetingArchive: { available: false },
+    STORAGE_KEY: "test-state",
+    createBoundedPersistedState: () => assert.fail("manual reply must bypass truncating fallback bounds"),
+    safePersistState: async (_storage, state, key, options) => {
+      assert.equal(key, "test-state");
+      assert.equal(options.allowReducedState, false);
+      persisted = structuredClone(state);
+      return true;
+    },
+    chrome: { runtime: { sendMessage: async () => {} } },
+  });
+  vm.runInContext(source.slice(source.indexOf("async function publishState("), source.indexOf("function appendArchiveEvent(")), context);
+  const result = await context.repairMeetingReply({ sessionId: transcript.sessionId, provider: "chatgpt",
+    phase: "critique-7", expectedContent: transcript.critiqueRounds[6].chatgpt, content: response }, 1);
+  assert.equal(result.ok, true);
+  assert.equal(persisted.transcript.critiqueRounds[6].chatgpt, response);
+
+  await context.publishState();
+  assert.equal(persisted.transcript.critiqueRounds[6].chatgpt, response,
+    "later state writes must not silently truncate manually repaired content");
+  const exported = buildMeetingExport(persisted, [{ provider: "chatgpt", phase: "critique-7", stage: "manual-repair", response }],
+    "saved", "test");
+  assert.equal(exported.transcript.critiqueRounds[6].chatgpt, response);
+  assert.equal(exported.providerEvents[0].response, response);
+  assert.ok(exported.transcript.critiqueRounds[6].chatgpt.endsWith("最後一段保留完整尾句。"));
+});
 
 test("capture only reads explicitly linked active tabs and restores the active tab on partial failure", async () => {
   const messages = [];
@@ -169,7 +220,7 @@ test("capture only reads explicitly linked active tabs and restores the active t
     restoreActiveTab: async (tab) => { restored = tab.id; },
     chrome: { tabs: { get: async (id) => ({
       id, status: "complete", url: id === 7 ? "https://chatgpt.com/c/fixture" : "https://grok.com/c/fixture",
-    }), sendMessage: async (id, payload) => {
+    }), update: async () => {}, sendMessage: async (id, payload) => {
       messages.push({ id, payload });
       return id === 8 ? { ok: false, error: "AI 還在生成" } : { ok: true, content: "完整回答" };
     } } },
@@ -180,6 +231,78 @@ test("capture only reads explicitly linked active tabs and restores the active t
   assert.equal(replies[0].content, "完整回答");
   assert.equal(replies[1].ok, false);
   assert.equal(restored, 99);
+});
+
+test("linked capture waits for the same Claude URL to finish loading before reading", async () => {
+  let status = "loading";
+  let reads = 0;
+  const context = runtimeHarness({
+    runtimeState: { transcript: null, errors: [], busy: false },
+    chrome: { tabs: {
+      async get(id) { return { id, url: "https://claude.ai/chat/fixture", status }; },
+      async update(id) { assert.equal(id, 7); },
+      async sendMessage(_id, message) {
+        assert.equal(message.type, "aiDebate:readCurrentReply");
+        reads += 1;
+        return { ok: true, content: "Claude reply" };
+      },
+    } },
+    delay: async (ms) => {
+      if (status === "loading") {
+        assert.equal(ms, 250);
+        status = "complete";
+      } else assert.equal(ms, 200);
+    },
+  });
+
+  const replies = await context.captureLinkedReplies({
+    activeProviders: ["claude"], hookedTabs: { claude: 7 },
+  }, 1);
+  assert.equal(replies[0].ok, true);
+  assert.equal(reads, 1);
+});
+
+test("linked capture rejects a pending navigation away from the selected Claude URL", async () => {
+  let reads = 0;
+  let activated = false;
+  const context = runtimeHarness({
+    runtimeState: { transcript: null, errors: [], busy: false },
+    chrome: { tabs: {
+      async get(id) {
+        return { id, url: "https://claude.ai/chat/fixture", pendingUrl: "https://example.com/", status: "loading" };
+      },
+      async update() { activated = true; },
+      async sendMessage() { reads += 1; return { ok: true, content: "unexpected" }; },
+    } },
+  });
+
+  const replies = await context.captureLinkedReplies({
+    activeProviders: ["claude"], hookedTabs: { claude: 7 },
+  }, 1);
+  assert.equal(replies[0].ok, false);
+  assert.match(replies[0].error, /已切換/);
+  assert.equal(activated, false);
+  assert.equal(reads, 0);
+});
+
+test("linked preflight accepts a loading tab only after its bound URL completes", async () => {
+  let status = "loading";
+  let reads = 0;
+  const context = runtimeHarness({
+    chrome: { tabs: { async get(id) {
+      reads += 1;
+      return { id, url: "https://claude.ai/chat/fixture", status };
+    } } },
+    delay: async (ms) => {
+      assert.equal(ms, 250);
+      status = "complete";
+    },
+  });
+
+  await context.assertLinkedTabBindingsCurrent({
+    claude: { id: 7, url: "https://claude.ai/chat/fixture" },
+  }, null, 1);
+  assert.equal(reads, 2);
 });
 
 test("manual repair updates runtime, invalidates the old summary, and opens continued discussion", async () => {

@@ -1,5 +1,5 @@
 (() => {
-  const CONTENT_SCRIPT_VERSION = "0.5.4-driver.21";
+  const CONTENT_SCRIPT_VERSION = "0.5.4-driver.22";
   const {
     assistantSnapshot,
     classifyProviderResponseError,
@@ -288,18 +288,24 @@
     let omittedChars = 0;
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index];
-      const formattedLength = `${message.role}:\n`.length + message.text.length;
+      const prefixLength = message.role.length + 2;
+      const formattedLength = prefixLength + message.text.length;
       const separatorLength = selected.length ? 2 : 0;
       if (usedChars + separatorLength + formattedLength <= CURRENT_CONVERSATION_MAX_CAPTURE_CHARS) {
-        selected.unshift(message);
+        selected.push(message);
         usedChars += separatorLength + formattedLength;
         continue;
       }
-      if (!selected.length && index === messages.length - 1) {
-        throw createConversationReadError(
-          "PROVIDER_CONVERSATION_MESSAGE_TOO_LONG",
-          "最新單則訊息超過 250,000 字元安全上限，無法完整讀取。",
-        );
+      if (!selected.length) {
+        // A single oversized reply must not block the meeting. Keep its tail
+        // and carry the omitted length separately so the excerpt stays honest.
+        let start = formattedLength - CURRENT_CONVERSATION_MAX_CAPTURE_CHARS;
+        const codeUnit = message.text.charCodeAt(start);
+        if (codeUnit >= 0xdc00 && codeUnit <= 0xdfff) start += 1;
+        selected.push({ role: message.role, text: message.text.slice(start) });
+        omittedMessages += 1;
+        omittedChars += start;
+        index -= 1;
       }
       for (; index >= 0; index -= 1) {
         omittedMessages += 1;
@@ -307,6 +313,7 @@
       }
       break;
     }
+    selected.reverse();
     const content = selected.map(({ role, text }) => `${role}:\n${text}`).join("\n\n");
     return {
       ok: true,

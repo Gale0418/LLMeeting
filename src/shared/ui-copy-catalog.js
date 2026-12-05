@@ -2025,10 +2025,10 @@ export const UI_COPY = [
   },
   {
     "id": "ui.copy.281",
-    "source": "貼上對應階段的 AI 回覆；全部故障段落補齊後會自動繼續原流程。請先確認 AI 網頁已回答，最多 12,000 字元。",
-    "zh_TW": "貼上對應階段的 AI 回覆；全部故障段落補齊後會自動繼續原流程。請先確認 AI 網頁已回答，最多 12,000 字元。",
-    "en": "Paste the AI response for this stage; the flow will resume once all failed sections are filled. Verify the AI page answered first (up to 12,000 characters).",
-    "ja": "該当段階のAI回答を貼り付けてください。すべての障害箇所が埋まると自動再開します。事前にAIの回答完了を確認してください（最大12,000文字）。"
+    "source": "貼上對應階段的 AI 回覆；全部故障段落補齊後會自動繼續原流程。請先確認 AI 網頁已回答，最多 250,000 字元。",
+    "zh_TW": "貼上對應階段的 AI 回覆；全部故障段落補齊後會自動繼續原流程。請先確認 AI 網頁已回答，最多 250,000 字元。",
+    "en": "Paste the AI response for this stage; the flow will resume once all failed sections are filled. Verify the AI page answered first (up to 250,000 characters).",
+    "ja": "該当段階のAI回答を貼り付けてください。すべての障害箇所が埋まると自動再開します。事前にAIの回答完了を確認してください（最大250,000文字）。"
   },
   {
     "id": "ui.copy.282",
@@ -2501,17 +2501,17 @@ export const UI_COPY = [
   },
   {
     "id": "ui.copy.349",
-    "source": "請貼上 1–12,000 字元的 AI 回覆；過長的內容請先精簡，內容不會自動截斷。",
-    "zh_TW": "請貼上 1–12,000 字元的 AI 回覆；過長的內容請先精簡，內容不會自動截斷。",
-    "en": "Please paste a 1–12,000 character AI response. Trim excessive text manually, as it will not auto-truncate.",
-    "ja": "1〜12,000文字のAI回答を貼り付けてください。長すぎる内容は自動切り捨てされないため、手動で要約してください。"
+    "source": "請貼上 1–250,000 字元的完整 AI 回覆；內容不會自動截斷。",
+    "zh_TW": "請貼上 1–250,000 字元的完整 AI 回覆；內容不會自動截斷。",
+    "en": "Please paste a complete AI response of 1–250,000 characters. Text will not be truncated automatically.",
+    "ja": "1〜250,000文字の完全なAI回答を貼り付けてください。内容は自動で切り捨てられません。"
   },
   {
     "id": "ui.copy.350",
-    "source": "請貼上完整 AI 回覆（1–12,000 字元），不能貼上故障訊息。",
-    "zh_TW": "請貼上完整 AI 回覆（1–12,000 字元），不能貼上故障訊息。",
-    "en": "Please paste the full AI response (1–12,000 characters); do not paste error messages.",
-    "ja": "完全なAI回答（1〜12,000文字）を貼り付けてください。エラーメッセージは貼り付けないでください。"
+    "source": "請貼上 AI 回覆，不能貼上故障訊息。",
+    "zh_TW": "請貼上 AI 回覆，不能貼上故障訊息。",
+    "en": "Please paste an AI response, not an error message.",
+    "ja": "エラーメッセージではなく、AIの回答を貼り付けてください。"
   },
   {
     "id": "ui.copy.351",
@@ -3751,6 +3751,20 @@ export const UI_COPY = [
     "zh_TW": "第 0 輪對話已打包完成！準備分享給 AI 夥伴們開聊囉 ✨",
     "en": "Round 0 chat is all gathered! Ready to share with the AI crew ✨",
     "ja": "ラウンド 0 の会話をまとめました！AIのみんなにシェアする準備完了だよ ✨"
+  },
+  {
+    "id": "roundZero.captureLimited",
+    "source": "部分歷史對話超過擷取上限。下方顯示已擷取的內容。",
+    "zh_TW": "部分歷史對話超過擷取上限。下方顯示已擷取的內容。",
+    "en": "Some conversation history exceeded the capture limit. The captured content is shown below.",
+    "ja": "会話履歴の一部が取得上限を超えました。取得できた内容を下に表示しています。"
+  },
+  {
+    "id": "roundZero.quoteLimited",
+    "source": "送往 AI 的第 0 輪歷史引用已節錄。下方仍顯示已擷取的內容。",
+    "zh_TW": "送往 AI 的第 0 輪歷史引用已節錄。下方仍顯示已擷取的內容。",
+    "en": "The Round 0 history sent to the AIs was abridged. The captured content is still shown below.",
+    "ja": "AIに送信したラウンド0の履歴は抜粋です。取得した内容は下に表示しています。"
   },
   {
     "id": "meetingExport.button",

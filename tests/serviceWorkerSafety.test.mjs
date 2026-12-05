@@ -24,6 +24,8 @@ test("provider readiness has a stable service-worker boundary and status mapping
   assert.match(script, /async function checkReadinessRequest\(message = \{\}, readinessToken\)/);
   assert.match(script, /Array\.isArray\(message\.activeProviders\)/);
   assert.match(script, /preflightResults: results/);
+  assert.match(script, /const PROVIDER_READINESS_TIMEOUT_MS = 90000;/);
+  assert.match(script, /const PROVIDER_READINESS_LOAD_TIMEOUT_MS = 90000;/);
   assert.match(script, /sendProviderReadinessMessage\(effectiveTabId, \{[\s\S]*phase: "readiness"[\s\S]*\}, "aiDebate:checkReadiness", runToken\)/);
   for (const code of [
     "READY",
@@ -44,7 +46,7 @@ test("provider readiness has a stable service-worker boundary and status mapping
 test("provider messaging repairs stale content scripts through a version handshake", async () => {
   const script = await readFile("src/background/service-worker.js", "utf8");
 
-  assert.match(script, /PROVIDER_CONTENT_SCRIPT_VERSION = "0\.5\.4-driver\.21"/);
+  assert.match(script, /PROVIDER_CONTENT_SCRIPT_VERSION = "0\.5\.4-driver\.22"/);
   assert.match(script, /PROVIDER_DRIVER_CONTRACT_VERSION = 1/);
   assert.match(script, /"src\/content\/provider-driver\.js"/);
   assert.match(script, /type: "aiDebate:getCapabilities"/);
@@ -82,7 +84,7 @@ test("debate warms and checks provider tabs sequentially before creating a forma
   assert.match(preflight, /checkProviderTabsSequentially\(uniqueProviderIds, hookedTabs, runToken, options\)/);
   assert.match(sequential, /for \(const providerId of providerIds\)/);
   assert.match(sequential, /forceNewTab: !Number\.isInteger\(seededTabId\)/);
-  assert.match(sequential, /await activateProviderTabForReadiness\(tab, runToken\)/);
+  assert.match(sequential, /await activateProviderTabForReadiness\(tab, runToken, PROVIDER_READINESS_LOAD_TIMEOUT_MS\)/);
   assert.match(sequential, /results\.push\(await checkProviderTabReadiness\(tab\.id, providerId, runToken\)\)/);
   assert.match(sequential, /finally \{[\s\S]*await restoreActiveTab\(originalTab\)/);
   assert.match(sequential, /Open all required startup tabs before focusing any one of them/);
@@ -270,8 +272,8 @@ test("linked-tab identity checks revalidate cancellation and reject pending navi
   const submit = script.slice(script.indexOf("async function submitProviderJob"), script.indexOf("async function collectProviderJob"));
   const binding = script.slice(script.indexOf("function matchesLinkedTabBinding"), script.indexOf("async function captureLinkedReplies"));
 
-  assert.match(startHandler, /await assertLinkedTabBindingsCurrent\(initialContext\?\.linkedTabBindings\);\s*runController\.assertCurrent\(runToken\)/);
-  assert.match(submit, /if \(!job\.forceNewTab\) \{\s*await assertLinkedTabBindingsCurrent\(runtimeState\.linkedTabBindings, job\.provider\);\s*\}\s*runController\.assertCurrent\(runToken\);[\s\S]*?appendArchiveEvent/);
+  assert.match(startHandler, /await assertLinkedTabBindingsCurrent\(initialContext\?\.linkedTabBindings, null, runToken\);\s*runController\.assertCurrent\(runToken\)/);
+  assert.match(submit, /rememberRecoveryPrompt\(runtimeState\.recoveryPrompts, job\)[\s\S]*?if \(!job\.forceNewTab\) \{\s*await assertLinkedTabBindingsCurrent\(runtimeState\.linkedTabBindings, job\.provider, runToken\);\s*\}\s*runController\.assertCurrent\(runToken\);[\s\S]*?sendProviderMessage\(tab\.id, job, "aiDebate:submitPrompt"/);
   assert.match(binding, /tab\.status === "complete"[\s\S]*?urls\.every\(\(url\) => url === binding\.url\)/);
 });
 
@@ -304,7 +306,7 @@ test("provider debug history is bounded, persisted, and keeps only approved diag
   }
   assert.match(script, /error\.debugDetails = sanitizeDebugDetails\(response\?\.debugDetails\)/);
   assert.match(script, /debugDetails: sanitizeDebugDetails\(error\.debugDetails\)/);
-  assert.match(script, /PROVIDER_CONTENT_SCRIPT_VERSION = "0\.5\.4-driver\.21"/);
+  assert.match(script, /PROVIDER_CONTENT_SCRIPT_VERSION = "0\.5\.4-driver\.22"/);
 });
 
 test("transient response read RPC failures retry the same run within the provider deadline", async () => {
@@ -791,7 +793,7 @@ test("readiness falls back to a fresh provider tab when the requested tab is sta
       async update() {},
       async sendMessage(_tabId, message) {
         if (message.type === "aiDebate:getCapabilities") {
-          return { contentScriptVersion: "0.5.4-driver.21", driverContractVersion: 1 };
+          return { contentScriptVersion: "0.5.4-driver.22", driverContractVersion: 1 };
         }
         return { ready: true, status: "ready", checks: {} };
       },
@@ -863,7 +865,7 @@ test("service worker resolves chair strategies and routes anonymous summaries to
   assert.match(submit, /runId: response\.runId \|\| runId,[\s\S]*?forceNewTab: Boolean\(job\.forceNewTab\)/);
   assert.match(collect, /forceNewTab: Boolean\(submitted\.forceNewTab\)/);
   assert.match(collect, /return await sendJob\([\s\S]*?forceNewTab: Boolean\(submitted\.forceNewTab\)/);
-  assert.match(script, /assertLinkedTabBindingsCurrent\(runtimeState\.linkedTabBindings, job\.provider\)/);
+  assert.match(script, /assertLinkedTabBindingsCurrent\(runtimeState\.linkedTabBindings, job\.provider, runToken\)/);
   assert.match(script, /async function applyLinkedConversationTransition[\s\S]*?response\?\.conversationTransition/);
 });
 
@@ -902,7 +904,7 @@ test("service-worker persistence keeps cancellable submissions and repair contin
   assert.match(recovery, /checkpoint\?\.provider === job\.provider && checkpoint\?\.phase === phase/);
   assert.match(recovery, /jobsToRecover = jobsEngine\.buildFinalJobs\(\)/);
   assert.match(recovery, /jobsToRecover = jobsEngine\.buildRevealJobs\(\)/);
-  assert.match(script, /allowReducedState: !nextState/);
+  assert.match(script, /allowReducedState: !nextState && !hasManualReplies/);
   assert.equal((script.match(/interactiveMode: Boolean\(options\.interactiveMode\),/g) || []).length >= 3, true);
 });
 

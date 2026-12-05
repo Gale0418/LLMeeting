@@ -1,11 +1,12 @@
 /**
  * Incrementally renders transcript HTML while keeping the reader's position.
- * Pass already escaped and localized HTML to render(). The supplied document
- * must support template elements, and element must be the scroll container.
+ * Pass escaped HTML blocks to render(), with each block containing complete
+ * elements. The document supplies templates, and element is the scroll container.
  */
-export function createTranscriptReader({ element, latestButton, announcement, documentObject, translate }) {
+export function createTranscriptReader({ element, latestButton, announcement, documentObject, translate, localizeFragment }) {
   let hasRendered = false;
   let announcementVersion = 0;
+  let parsedBlocks = new Map();
   const lastRenderedSignature = new WeakMap();
 
   const isAtBottom = () => element.scrollHeight - element.clientHeight - element.scrollTop <= 48;
@@ -35,12 +36,12 @@ export function createTranscriptReader({ element, latestButton, announcement, do
     if (isAtBottom()) latestButton.hidden = true;
   });
 
-  function render(html, { announce = true } = {}) {
+  function render(html, { announce = true, refreshLocale = false } = {}) {
     if (!announce) announcementVersion += 1;
     const wasAtBottom = isAtBottom();
     const oldScrollTop = element.scrollTop;
     const previousLatestHidden = latestButton.hidden;
-    const containerTop = element.getBoundingClientRect?.().top;
+    const containerTop = wasAtBottom ? null : element.getBoundingClientRect?.().top;
     const anchor = Number.isFinite(containerTop)
       ? Array.from(element.childNodes).find(node => {
         if (node.nodeType !== 1 || typeof node.getBoundingClientRect !== "function") return false;
@@ -48,9 +49,21 @@ export function createTranscriptReader({ element, latestButton, announcement, do
       })
       : null;
     const anchorTop = anchor?.getBoundingClientRect().top;
-    const template = documentObject.createElement("template");
-    template.innerHTML = String(html);
-    const newNodes = Array.from(template.content.childNodes);
+    const blocks = Array.isArray(html) ? html : [String(html)];
+    const nextBlocks = new Map();
+    const newNodes = [];
+    for (const block of blocks) {
+      let nodes = nextBlocks.get(block) ?? (refreshLocale ? undefined : parsedBlocks.get(block));
+      if (!nodes) {
+        const template = documentObject.createElement("template");
+        template.innerHTML = block;
+        localizeFragment?.(template.content);
+        nodes = Array.from(template.content.childNodes, node => ({ node, signature: nodeSignature(node) }));
+      }
+      nextBlocks.set(block, nodes);
+      for (const node of nodes) newNodes.push(node);
+    }
+    parsedBlocks = nextBlocks;
     const oldNodes = Array.from(element.childNodes);
     const oldBySignature = new Map();
     for (const node of oldNodes) {
@@ -65,9 +78,8 @@ export function createTranscriptReader({ element, latestButton, announcement, do
     // Signatures index existing nodes once, so insertions do not rescan the
     // remaining transcript. isEqualNode guards each reuse.
     for (let index = 0; index < newNodes.length; index += 1) {
-      const wanted = newNodes[index];
+      const { node: wanted, signature } = newNodes[index];
       const current = element.childNodes[index];
-      const signature = nodeSignature(wanted);
       let retained = current && !reused.has(current)
         && (lastRenderedSignature.get(current) === signature || current.isEqualNode(wanted)) ? current : null;
       const queue = oldBySignature.get(signature);

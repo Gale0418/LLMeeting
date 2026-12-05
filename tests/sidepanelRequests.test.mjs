@@ -6,7 +6,7 @@ import { recoveryPromptControls } from "../src/sidepanel/recoveryPrompt.js";
 import { shouldShowChatControls } from "../src/sidepanel/modeRules.js";
 import { uiText, setLocale, t } from "../src/shared/i18n.js";
 import { localizedFeatureLabel } from "../src/shared/i18n-catalog.js";
-import { isRecoverableReply } from "../src/shared/meetingRecovery.js";
+import { isRecoverableReply, MANUAL_REPLY_LIMIT_MESSAGE, MAX_MANUAL_REPLY_CHARS } from "../src/shared/meetingRecovery.js";
 
 const source = await readFile("src/sidepanel/app.js", "utf8");
 
@@ -237,7 +237,8 @@ test("an automatically received answer keeps its slot and leaves the manual draf
   const context = vm.createContext({
     saveManualReplyBtn: { addEventListener(_type, listener) { save = listener; } },
     manualReplyTarget: target, manualReplyInput: input, latestState: state, recoveryActionPending: false,
-    MAX_MANUAL_REPLY_CHARS: 12000,
+    MAX_MANUAL_REPLY_CHARS,
+    MANUAL_REPLY_LIMIT_MESSAGE,
     manualReplyContent(meeting, provider) { return meeting.transcript.answers[provider]; },
     isRecoverableReply: () => false,
     setManualReplyStatus(message) { status = message; },
@@ -252,6 +253,28 @@ test("an automatically received answer keeps its slot and leaves the manual draf
   const clickHandler = source.slice(source.indexOf('const button = event.target.closest?.("[data-repair-provider]")'), source.indexOf('document.querySelector("#cancelManualReplyBtn")'));
   assert.match(clickHandler, /attemptId: pendingSlot\.attemptId/);
   assert.match(handler, /manualReplyPendingSlot\(latestState, manualReplyTarget\.provider, manualReplyTarget\.phase\)\?\.attemptId !== manualReplyTarget\.attemptId/);
+});
+
+test("an over-limit paste keeps the draft and does not send a repair request", async () => {
+  const handler = source.slice(source.indexOf("saveManualReplyBtn?.addEventListener"), source.indexOf("const advancedControlEls"));
+  let save;
+  let status = "";
+  const content = "x".repeat(MAX_MANUAL_REPLY_CHARS + 1);
+  const input = { value: content };
+  const target = { provider: "chatgpt", phase: "first-round", sessionId: "session-1", expectedContent: "fault" };
+  const requests = [];
+  const context = vm.createContext({
+    saveManualReplyBtn: { addEventListener(_type, listener) { save = listener; } },
+    manualReplyTarget: target, manualReplyInput: input, latestState: {}, recoveryActionPending: false,
+    MAX_MANUAL_REPLY_CHARS, MANUAL_REPLY_LIMIT_MESSAGE,
+    setManualReplyStatus(message) { status = message; },
+    chrome: { runtime: { sendMessage(message) { requests.push(message); } } },
+  });
+  vm.runInContext(handler, context);
+  await save();
+  assert.equal(input.value, content, "the rejected paste remains available for editing");
+  assert.equal(status, MANUAL_REPLY_LIMIT_MESSAGE);
+  assert.deepEqual(requests, []);
 });
 
 test("a repaired reply retains the latest original fault as escaped visible evidence", () => {
@@ -337,14 +360,19 @@ test("round zero renders source bubbles and the user text once without rendering
   vm.createContext(context);
   vm.runInContext(`${match[0]}\nglobalThis.render = renderRoundZeroBubbles;`, context);
   const round = context.render({
-    sources: [{ provider: "chatgpt", content: "既有回答 <script>", messageCount: 4 }],
+    sources: [{ provider: "chatgpt", content: "既有回答 <script>", messageCount: 4, omission: { omittedMessages: 1 } }],
     userText: "我的補充",
   });
   assert.match(round, /第 0 輪：分頁對話與你的補充/);
   assert.match(round, /既有回答 &lt;script&gt;/);
   assert.match(round, /我的補充/);
+  assert.match(round, /歷史引用已節錄/);
+  const captureLimited = context.render({ sources: [{ provider: "chatgpt", content: "已讀到的尾端",
+    captureOmission: { omittedMessages: 2 }, omission: { omittedMessages: 2 } }] });
+  assert.match(captureLimited, /超過擷取上限/);
+  assert.match(captureLimited, /已讀到的尾端/);
   assert.equal((round.match(/使用者提問 🙋/g) || []).length, 1);
-  assert.match(source, /if \(transcript\.roundZero\) \{\s*html \+= renderRoundZeroBubbles\(transcript\.roundZero\);\s*\} else \{/);
+  assert.match(source, /if \(transcript\.roundZero\) \{\s*blocks\.push\(renderRoundZeroBubbles\(transcript\.roundZero\)\);\s*\} else \{/);
   assert.match(html, /選擇既有分頁後，啟動時會收集該頁已載入的對話，和上方輸入一起分享給所有參與 AI。未指定時開啟新對話。/);
 });
 

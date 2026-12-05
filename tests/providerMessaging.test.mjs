@@ -17,6 +17,8 @@ function createProviderMessagingHarness({ sendMessage, getTab, executeScript, ti
   const context = {
     PROVIDER_CONTROL_TIMEOUT_MS: 3000,
     READINESS_TIMEOUT_MS: 30000,
+    PROVIDER_READINESS_TIMEOUT_MS: 90000,
+    PROVIDER_READINESS_LOAD_TIMEOUT_MS: 90000,
     PROVIDER_TAB_LOAD_TIMEOUT_MS: 60000,
     PROVIDERS: [{ id: "chatgpt", matchPatterns: ["https://chatgpt.com/*"] }],
     runController: { assertCurrent() {} },
@@ -377,12 +379,33 @@ test("readiness keeps checking a slowly mounting composer within the extended bu
         return { contentScriptVersion: providerContentScriptVersion, driverContractVersion: 1 };
       }
       checks += 1;
-      return checks < 4 ? { ready: false, status: "input-not-ready" } : { ready: true, status: "ready" };
+      // The composer becomes available after 32 seconds of 500ms read-only polls.
+      return checks < 65 ? { ready: false, status: "input-not-ready" } : { ready: true, status: "ready" };
     },
   });
   assert.deepEqual(await api.sendProviderReadinessMessage(19, job), { ready: true, status: "ready" });
-  assert.equal(checks, 4);
-  assert.deepEqual(calls.delays, [500, 500, 500]);
+  assert.equal(checks, 65);
+  assert.equal(calls.delays.length, 64);
+  assert.equal(calls.delays.reduce((total, delayMs) => total + delayMs, 0), 32000);
+});
+
+test("hard readiness states fail immediately without waiting or retrying", async () => {
+  for (const status of ["wrong-page", "login-required", "generating", "error"]) {
+    let checks = 0;
+    const { api, calls } = createProviderMessagingHarness({
+      sendMessage: async (_tabId, payload) => {
+        if (payload.type === "aiDebate:getCapabilities") {
+          return { contentScriptVersion: providerContentScriptVersion, driverContractVersion: 1 };
+        }
+        checks += 1;
+        return { ready: false, status };
+      },
+    });
+    const result = await api.sendProviderReadinessMessage(19, job);
+    assert.equal(result.status, status);
+    assert.equal(checks, 1, `${status} should not be retried`);
+    assert.deepEqual(calls.delays, [], `${status} should not wait`);
+  }
 });
 
 test("expired provider deadline prevents content injection", async () => {

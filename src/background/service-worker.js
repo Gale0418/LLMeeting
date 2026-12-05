@@ -17,7 +17,7 @@ import {
 } from "../shared/entitlements.js";
 import { buildConversationSummaryPrompt } from "../shared/prompts.js";
 import { normalizeRoundNumber } from "../shared/text.js";
-import { isRecoverableReply, MAX_MANUAL_REPLY_CHARS, pendingReplyRepairs } from "../shared/meetingRecovery.js";
+import { isRecoverableReply, MANUAL_REPLY_LIMIT_MESSAGE, MAX_MANUAL_REPLY_CHARS, pendingReplyRepairs } from "../shared/meetingRecovery.js";
 import { buildRoundZero, linkedContextProviders } from "../shared/roundZero.js";
 import {
   DEFAULT_ACTIVE_PROVIDER_IDS,
@@ -39,7 +39,10 @@ const MAX_SUBMITTED_RUNS_PER_TAB = 50;
 const OVERLOAD_REFRESH_RETRIES = 0;
 const META_INPUT_REFRESH_RETRIES = 0;
 const READINESS_TIMEOUT_MS = 30000;
+const PROVIDER_READINESS_TIMEOUT_MS = 90000;
+const PROVIDER_READINESS_LOAD_TIMEOUT_MS = 90000;
 const PROVIDER_TAB_LOAD_TIMEOUT_MS = 60000;
+const LINKED_TAB_LOAD_TIMEOUT_MS = 30000;
 const PROVIDER_CONTROL_TIMEOUT_MS = 3000;
 const RESPONSE_POLL_BUDGET_MS = 12000;
 const MAX_PERSISTED_TRANSCRIPT_CHARS = 120000;
@@ -531,7 +534,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         };
         await publishState(reservationToken);
         runToken = runController.claim(reservationToken);
-        await assertLinkedTabBindingsCurrent(initialContext?.linkedTabBindings);
+        await assertLinkedTabBindingsCurrent(initialContext?.linkedTabBindings, null, runToken);
         runController.assertCurrent(runToken);
         if (controlOperation || lifecycleRevision !== startRevision) throw createRunCancelledError();
         const execution = startAction(initialContext?.question ?? question, { activeProviders, summaryProvider, summaryStrategy, debateRounds, skipSummary, customPersonas, hookedTabs, interactionStyle, interactiveMode, preflight, runToken, roundZero: initialContext?.roundZero, linkedTabBindings: initialContext?.linkedTabBindings });
@@ -988,7 +991,7 @@ async function checkProviderTabsSequentially(providerIds, seededTabs = {}, runTo
             preferredTabId: Number.isInteger(seededTabId) ? seededTabId : undefined,
           });
         }
-        await activateProviderTabForReadiness(tab, runToken);
+        await activateProviderTabForReadiness(tab, runToken, PROVIDER_READINESS_LOAD_TIMEOUT_MS);
         results.push(await checkProviderTabReadiness(tab.id, providerId, runToken));
       } catch (error) {
         if (isRunCancelledError(error)) throw error;
@@ -1015,7 +1018,7 @@ async function getCurrentActiveTab() {
   }
 }
 
-async function activateProviderTabForReadiness(tab, runToken) {
+async function activateProviderTabForReadiness(tab, runToken, loadTimeoutMs = PROVIDER_TAB_LOAD_TIMEOUT_MS) {
   if (!Number.isInteger(tab?.id)) {
     const error = new Error("Provider 分頁不存在");
     error.code = "TAB_NOT_FOUND";
@@ -1024,7 +1027,7 @@ async function activateProviderTabForReadiness(tab, runToken) {
   if (runToken !== undefined) runController.assertCurrent(runToken);
   await chrome.tabs.update(tab.id, { active: true });
   const startedAt = Date.now();
-  const deadline = startedAt + PROVIDER_TAB_LOAD_TIMEOUT_MS;
+  const deadline = startedAt + loadTimeoutMs;
   while (Date.now() < deadline) {
     if (runToken !== undefined) runController.assertCurrent(runToken);
     const activeTab = await chrome.tabs.get(tab.id);
@@ -1081,7 +1084,7 @@ async function checkProviderTabReadiness(tabId, providerId, runToken) {
         round: 0,
         prompt: "",
       }, "aiDebate:checkReadiness", runToken),
-      READINESS_TIMEOUT_MS,
+      PROVIDER_READINESS_TIMEOUT_MS,
     );
   } catch (error) {
     if (isRunCancelledError(error)) throw error;
@@ -1590,11 +1593,13 @@ async function runDebateRounds(originalQuestion, options = {}) {
   const roundZero = options.roundZero ?? engine.state?.roundZero;
   // Summary mode keeps its source-summary step, but shares the same raw linked
   // context with every peer instead of relying on the source AI to reproduce it.
-  const sharedQuestion = runtimeState.mode === "summary" && roundZero
-    ? `${buildRoundZero(roundZero.sources.map((source) => ({ ...source, ok: true })), roundZero.userText).question}\n\n【來源對話總結】\n${originalQuestion}`
-    : originalQuestion;
-  const firstRoundJobs = engine.start(sharedQuestion, {
-    roundZero,
+  const sharedContext = runtimeState.mode === "summary"
+    ? buildRoundZero((roundZero?.sources || []).map((source) => ({ ...source, ok: true, omission: source.captureOmission })), roundZero?.userText, {
+      sourceSummary: originalQuestion,
+    })
+    : { question: originalQuestion, roundZero };
+  const firstRoundJobs = engine.start(sharedContext.question, {
+    roundZero: sharedContext.roundZero,
     reuseSession: runtimeState.mode === "summary",
   });
   runtimeState = {
@@ -2016,8 +2021,13 @@ async function submitProviderJob(job, runToken, metaInputRetryCount = 0) {
   const attempt = { provider: job.provider, phase: job.phase, round: job.round ?? 0, attemptId: runId };
   try {
     runController.assertCurrent(runToken);
+    // A binding check can pause the meeting before any prompt is dispatched.
+    // Preserve the exact prepared prompt for the same recovery path as later failures.
+    appendArchiveEvent({ ...attempt, stage: "prepared", prompt: job.prompt,
+      ...(Number.isInteger(job.round) ? { sourceRound: job.round - 1 } : {}) });
+    runtimeState = { ...runtimeState, recoveryPrompts: rememberRecoveryPrompt(runtimeState.recoveryPrompts, job) };
     if (!job.forceNewTab) {
-      await assertLinkedTabBindingsCurrent(runtimeState.linkedTabBindings, job.provider);
+      await assertLinkedTabBindingsCurrent(runtimeState.linkedTabBindings, job.provider, runToken);
     }
     runController.assertCurrent(runToken);
     const linkedBinding = runtimeState.linkedTabBindings?.[job.provider];
@@ -2027,9 +2037,6 @@ async function submitProviderJob(job, runToken, metaInputRetryCount = 0) {
       const { sourceTab: _sourceTab, ...freshJob } = job;
       job = freshJob;
     } else if (!job.sourceTab && linkedBinding) job = { ...job, sourceTab: linkedBinding };
-    appendArchiveEvent({ ...attempt, stage: "prepared", prompt: job.prompt,
-      ...(Number.isInteger(job.round) ? { sourceRound: job.round - 1 } : {}) });
-    runtimeState = { ...runtimeState, recoveryPrompts: rememberRecoveryPrompt(runtimeState.recoveryPrompts, job) };
     await setProviderDiagnostic(job.provider, {
       stage: "opening-tab",
       phase: job.phase,
@@ -2470,7 +2477,7 @@ async function refreshMetaInputProvider(tabId, job, runToken) {
   runController.assertCurrent(runToken);
 }
 
-const PROVIDER_CONTENT_SCRIPT_VERSION = "0.5.4-driver.21";
+const PROVIDER_CONTENT_SCRIPT_VERSION = "0.5.4-driver.22";
 const PROVIDER_DRIVER_CONTRACT_VERSION = 1;
 
 function isProviderLoginTab(tab, provider) {
@@ -2523,12 +2530,12 @@ function isSafeReadRetryTransientError(error) {
 // wrapper for submitPrompt/sendAndRead: a lost reply is not proof of no send.
 async function sendProviderReadinessMessage(tabId, job, type = "aiDebate:checkReadiness", runToken) {
   if (type !== "aiDebate:checkReadiness") throw new Error("Readiness recovery only accepts read-only checks");
-  const deadline = Date.now() + READINESS_TIMEOUT_MS - 100;
+  const deadline = Date.now() + PROVIDER_READINESS_TIMEOUT_MS - 100;
   let repair = false;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const provider = PROVIDERS.find((item) => item.id === job.provider);
-      const loadingDeadline = Math.min(deadline, Date.now() + PROVIDER_TAB_LOAD_TIMEOUT_MS);
+      const loadingDeadline = Math.min(deadline, Date.now() + PROVIDER_READINESS_LOAD_TIMEOUT_MS);
       let tab = await chrome.tabs.get(tabId);
       while (tab.status !== "complete" && Date.now() < loadingDeadline) {
         if (runToken !== undefined) runController.assertCurrent(runToken);
@@ -2866,8 +2873,14 @@ async function publishState(runToken, operation, { nextState, archiveEvent } = {
       if (!isCurrent()) return false;
       if (!meetingArchive.available) {
         archiveStatus = "unavailable";
-        const persistedState = nextState ? stateToPublish : createBoundedPersistedState(stateToPublish);
-        return safePersistState(chrome.storage, persistedState, STORAGE_KEY, { isCurrent, allowReducedState: !nextState });
+        const hasManualReplies = stateToPublish.transcript?.manualRepairs?.length > 0;
+        const persistedState = nextState || hasManualReplies
+          ? stateToPublish
+          : createBoundedPersistedState(stateToPublish);
+        return safePersistState(chrome.storage, persistedState, STORAGE_KEY, {
+          isCurrent,
+          allowReducedState: !nextState && !hasManualReplies,
+        });
       }
       const batch = pendingArchiveEvents.filter((entry) => entry.sessionId === sessionId);
       const events = batch.map((entry) => entry.event);
@@ -3246,17 +3259,15 @@ async function collectLinkedRoundZero(message, token) {
   return { ...buildRoundZero(replies, message.question), linkedTabBindings };
 }
 
-async function assertLinkedTabBindingsCurrent(bindings = {}, onlyProvider = null) {
+async function assertLinkedTabBindingsCurrent(bindings = {}, onlyProvider = null, runToken) {
+  const deadline = Date.now() + LINKED_TAB_LOAD_TIMEOUT_MS;
   for (const [provider, binding] of Object.entries(bindings || {})) {
     if (onlyProvider && provider !== onlyProvider) continue;
     const config = PROVIDERS.find((item) => item.id === provider);
     if (!binding || !Number.isInteger(binding.id) || typeof binding.url !== "string" || !binding.url || !config) {
       throw Object.assign(new Error("指定的對話分頁資訊不完整，請重新選擇來源分頁。"), { code: "PROVIDER_CONVERSATION_CHANGED" });
     }
-    const tab = await chrome.tabs.get(binding.id);
-    if (!matchesLinkedTabBinding(tab, binding, config)) {
-      throw Object.assign(new Error("指定的對話分頁已切換，請重新選擇來源分頁。"), { code: "PROVIDER_CONVERSATION_CHANGED" });
-    }
+    await waitForLinkedTabReady(binding.id, binding.url, config, runToken, deadline);
   }
 }
 
@@ -3318,6 +3329,33 @@ function matchesLinkedTabBinding(tab, binding, config) {
     urls.every((url) => url === binding.url) && isProviderTabReady(tab, config) && !isProviderLoginTab(tab, config);
 }
 
+function assertLinkedTabUrl(tab, tabId, expectedUrl, config) {
+  const urls = [tab?.url, tab?.pendingUrl].filter(Boolean);
+  if (urls.some((url) => isProviderLoginTab({ url }, config))) {
+    throw Object.assign(new Error("指定的對話分頁需要登入，請先在該分頁登入後再試。"), { code: "LOGIN_REQUIRED" });
+  }
+  if (!tab || tab.id !== tabId || !expectedUrl || tab.url !== expectedUrl ||
+      urls.some((url) => url !== expectedUrl) ||
+      !config.matchPatterns.some((pattern) => urlMatchesPatternForReadiness(expectedUrl, pattern))) {
+    throw Object.assign(new Error("指定的對話分頁已切換，請重新選擇來源分頁。"), { code: "PROVIDER_CONVERSATION_CHANGED" });
+  }
+}
+
+async function waitForLinkedTabReady(tabId, expectedUrl, config, runToken, deadline) {
+  while (true) {
+    if (runToken !== undefined) runController.assertCurrent(runToken);
+    const tab = await chrome.tabs.get(tabId);
+    assertLinkedTabUrl(tab, tabId, expectedUrl, config);
+    if (tab.status === "complete") {
+      return tab;
+    }
+    if (Date.now() >= deadline) {
+      throw Object.assign(new Error("指定的對話分頁載入逾時，請稍後重新擷取。"), { code: "TIMEOUT" });
+    }
+    await delay(Math.min(250, Math.max(0, deadline - Date.now())));
+  }
+}
+
 async function captureLinkedReplies(message, token) {
   if (runtimeState.repairPause || pendingReplyRepairs(runtimeState).length) {
     throw new Error("請先補齊故障回覆並繼續原流程，或重置目前會議。");
@@ -3327,19 +3365,25 @@ async function captureLinkedReplies(message, token) {
   const linked = providerIds.filter((provider) => Number.isInteger(tabs[provider]) && tabs[provider] > 0);
   if (!linked.length) throw new Error("請先在「指定連線分頁」選擇要接續的 AI 對話。");
   const originalTab = await getCurrentActiveTab();
+  const loadDeadline = Date.now() + LINKED_TAB_LOAD_TIMEOUT_MS;
   const replies = [];
   try {
     for (const provider of linked) {
       runController.assertCurrent(token);
       try {
         const tab = await chrome.tabs.get(tabs[provider]);
+        runController.assertCurrent(token);
         const config = PROVIDERS.find((item) => item.id === provider);
-        if (!isProviderTabReady(tab, config) || isProviderLoginTab(tab, config)) throw new Error("分頁網址已改變、尚未載入或需要登入。");
-        const linkedUrl = tab.url || tab.pendingUrl || "";
+        const linkedUrl = tab?.url || "";
         if (!linkedUrl) throw new Error("指定的對話分頁網址無法確認，請重新選擇。");
-        await activateProviderTabForReadiness(tab);
+        assertLinkedTabUrl(tab, tabs[provider], linkedUrl, config);
+        await chrome.tabs.update(tab.id, { active: true });
+        await waitForLinkedTabReady(tab.id, linkedUrl, config, token, loadDeadline);
+        await delay(200);
+        await waitForLinkedTabReady(tab.id, linkedUrl, config, token, loadDeadline);
         runController.assertCurrent(token);
         await ensureProviderContentScript(tab.id, { deadline: Date.now() + READINESS_TIMEOUT_MS });
+        await waitForLinkedTabReady(tab.id, linkedUrl, config, token, loadDeadline);
         runController.assertCurrent(token);
         const response = await providerRpc(chrome.tabs.sendMessage(tab.id, {
           type: message.readConversation ? "aiDebate:readCurrentConversation" : "aiDebate:readCurrentReply", provider,
@@ -3394,7 +3438,10 @@ async function repairLiveMeetingReply(message) {
     }
     if (typeof message.content !== "string" || !message.content.trim() || message.content.length > MAX_MANUAL_REPLY_CHARS ||
         isRecoverableReply(message.content.trim())) {
-      throw new Error("請貼上完整 AI 回覆（1–12,000 字元），不能貼上故障訊息。");
+      if (typeof message.content === "string" && message.content.length > MAX_MANUAL_REPLY_CHARS) {
+        throw new Error(MANUAL_REPLY_LIMIT_MESSAGE);
+      }
+      throw new Error("請貼上 AI 回覆，不能貼上故障訊息。");
     }
     content = message.content.trim();
     engine.recordManualRepair(attempt.provider, attempt.phase, previous);
@@ -3427,7 +3474,7 @@ async function repairLiveMeetingReply(message) {
   // finish meanwhile, but only the accepted reply can advance the scheduler.
   try {
     const saved = await publishState(runToken);
-    return { ok: true, saved, state: stateWithLiveReplySlots(runtimeState) };
+    return { ok: true, saved, appliedContent: content, state: stateWithLiveReplySlots(runtimeState) };
   } finally {
     attempt.resolve(attempt.result);
   }
@@ -3452,7 +3499,10 @@ async function repairMeetingReply(message, token) {
       throw new Error("這段總結已變更或不是故障回覆，請重新確認。");
     }
     if (typeof message.content !== "string" || !message.content.trim() || message.content.length > MAX_MANUAL_REPLY_CHARS || isRecoverableReply(message.content)) {
-      throw new Error("請貼上完整 AI 回覆（1–12,000 字元），不能貼上故障訊息。");
+      if (typeof message.content === "string" && message.content.length > MAX_MANUAL_REPLY_CHARS) {
+        throw new Error(MANUAL_REPLY_LIMIT_MESSAGE);
+      }
+      throw new Error("請貼上 AI 回覆，不能貼上故障訊息。");
     }
     repairedEngine.recordManualRepair(message.provider, message.phase, previous);
     repaired = repairedEngine.snapshot();
@@ -3551,7 +3601,10 @@ async function editMeetingReply(message) {
       throw new Error("這段訊息已變更或不是可編輯的成功回覆，請重新確認。");
     }
     if (typeof message.content !== "string" || !message.content.trim() || message.content.length > MAX_MANUAL_REPLY_CHARS || isRecoverableReply(message.content)) {
-      throw new Error("請貼上完整 AI 回覆（1–12,000 字元），不能貼上故障訊息。");
+      if (typeof message.content === "string" && message.content.length > MAX_MANUAL_REPLY_CHARS) {
+        throw new Error(MANUAL_REPLY_LIMIT_MESSAGE);
+      }
+      throw new Error("請貼上 AI 回覆，不能貼上故障訊息。");
     }
     const content = message.content.trim();
     appliedContent = content;

@@ -17,6 +17,14 @@ test("clipText marks long text as clipped", () => {
   assert.match(clipped, /^\n\n\[已截斷：原文 /);
 });
 
+test("clipText keeps a supplementary character intact at the quote boundary", () => {
+  const text = `a🪸${"b".repeat(40)}`;
+  const notice = `\n\n[已截斷：原文 ${text.length} 字元]`;
+  const result = clipText(text, notice.length + 2);
+  assert.equal(result, `a${notice}`);
+  assert.ok(result.isWellFormed());
+});
+
 test("formatSpeakerBlock writes speaker label followed by content", () => {
   assert.equal(formatSpeakerBlock("Gemini", "就是藍的呀~"), "Gemini:\n就是藍的呀~");
 });

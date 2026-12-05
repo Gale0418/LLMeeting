@@ -22,7 +22,11 @@ export function clipText(value, maxChars = DEFAULT_SAFE_CHAR_LIMIT) {
   if (maxChars <= notice.length) {
     return notice.slice(0, Math.max(0, maxChars));
   }
-  return text.slice(0, maxChars - notice.length) + notice;
+  let end = maxChars - notice.length;
+  const before = text.charCodeAt(end - 1);
+  const after = text.charCodeAt(end);
+  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end -= 1;
+  return text.slice(0, end) + notice;
 }
 
 export function contextBlockCharLimit(

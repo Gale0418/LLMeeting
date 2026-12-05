@@ -60,9 +60,10 @@ test("startup opens required tabs together, then checks them sequentially in req
   const opened = [], openOptions = [], checked = [];
   const order = ["meta", "claude", "grok", "chatgpt", "gemini"];
   const context = vm.createContext({ getCurrentActiveTab: async () => ({ id: 99 }),
+    PROVIDER_READINESS_LOAD_TIMEOUT_MS: 90000,
     runController: { assertCurrent() {} },
     getOrCreateProviderTab: async (id, options) => { opened.push(id); openOptions.push(options); return { id: options.preferredTabId || opened.length }; },
-    activateProviderTabForReadiness: async () => {}, checkProviderTabReadiness: async (tabId, provider) => {
+    activateProviderTabForReadiness: async (_tab, _token, timeout) => { assert.equal(timeout, 90000); }, checkProviderTabReadiness: async (tabId, provider) => {
       assert.deepEqual(opened, order, "all startup tabs must be opened before the first readiness check");
       checked.push(provider);
       return { provider, tabId, ready: true };

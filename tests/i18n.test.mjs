@@ -12,9 +12,10 @@ import {
 } from "../src/shared/i18n.js";
 import { DEFAULT_LOCALE, MESSAGES, SUPPORTED_LOCALES } from "../src/shared/i18n-catalog.js";
 import { UI_COPY } from "../src/shared/ui-copy-catalog.js";
+import { MANUAL_REPLY_LIMIT_MESSAGE } from "../src/shared/meetingRecovery.js";
 
 test("production UI catalog is complete in three languages with unchanged dynamic parameters", () => {
-  assert.equal(UI_COPY.length, 594);
+  assert.equal(UI_COPY.length, 596);
   assert.equal(uiText("使用者提問 🙋", "en"), "User Question 🙋");
   assert.equal(uiText("使用者提問 🙋", "ja"), "ユーザーの質問 🙋");
   assert.equal(uiText("背景電路", "en"), "Circuit Glow");
@@ -74,6 +75,15 @@ test("nested UI translation preserves nicknames, raw faults and unknown paramete
   assert.equal(uiText(`${nickname} · 第一輪回答 · 手動補回覆`, "en"), `${nickname} · Round 1 Answers · Manually supplement response`);
   assert.equal(uiText("錯誤: 回答原始問題", "en"), "Error: 回答原始問題");
   assert.equal(uiText("ChatGPT：等待私人內容 OWO", "en"), "ChatGPT: Waiting for 私人內容 OWO");
+});
+
+test("manual long-response limit guidance is translated in all supported locales", () => {
+  for (const locale of ["zh_TW", "en", "ja"]) {
+    const translated = uiText(MANUAL_REPLY_LIMIT_MESSAGE, locale);
+    assert.match(translated, /250,000/);
+    if (locale === "en") assert.doesNotMatch(translated, /\p{Script=Han}/u);
+    if (locale === "ja") assert.match(translated, /貼り付け/);
+  }
 });
 
 test("production duplicate sources have consistent translations in every locale", () => {

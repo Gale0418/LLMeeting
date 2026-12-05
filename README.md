@@ -17,7 +17,9 @@ LLMeeting 是 Chrome 側邊欄擴充功能，讓多個 AI 針對同一個問題�
 
 **English quick start**  Load this folder as an unpacked extension at `chrome://extensions`, sign in to at least two supported AI sites, then open LLMeeting from Chrome’s toolbar.
 
-遇到暫停或網頁未能自動帶回回答時，可貼上 AI 網頁已產生的內容來補齊，或讓無法繼續的 AI 離席並保留先前內容。已收到的回答也能手動修改；會議進度會保存在瀏覽器中，方便恢復進行中的討論。
+可在開始前指定已開啟的 AI 分頁，讓第 0 輪引用既有對話並接續你的補充。側邊欄會標示引用或擷取有省略的地方。
+
+回覆漏抓或未抓完整時，可以手動補入或編輯，也可以讓無法繼續的 AI 離席。側邊欄可下載會議紀錄。
 
 ## 資料與隱私
 

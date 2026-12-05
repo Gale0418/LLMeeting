@@ -205,6 +205,93 @@ async function exercise(panel, settings, control, label) {
   await panel.emulateMedia({ reducedMotion: 'no-preference' });
   await panel.locator('.topbar').screenshot({path:path.join(out,`${label}-brand-palette.png`)});
   checks.push({scenario:'brand-glow-and-reduced-motion',status:'pass'});
+  if (label === 'standalone-480') {
+    const longHistory = structuredClone(meeting('critique'));
+    const historyProviders = ['chatgpt', 'gemini', 'grok'];
+    longHistory.activeProviders = historyProviders;
+    longHistory.departedProviders = [];
+    longHistory.busy = false;
+    longHistory.status = 'ready';
+    longHistory.phase = 'waiting_for_user';
+    longHistory.currentCritiqueRound = 18;
+    longHistory.manualReplySlots = [];
+    longHistory.transcript.answers = Object.fromEntries(historyProviders.map(provider => [
+      provider, `Opening answer from ${provider}.`,
+    ]));
+    longHistory.transcript.critiqueRounds = Array.from({ length: 18 }, (_, index) =>
+      Object.fromEntries(historyProviders.map(provider => [provider,
+        `Round ${index + 1} from ${provider}: ${'A compact synthetic paragraph preserves realistic long-history markup. '.repeat(2)}`,
+      ])));
+    longHistory.transcript.originalQuestion = '[fixture:long-history] Compact multi-round regression';
+    await control({ type: 'test:transcriptState', state: longHistory });
+    await eventually(async () => assert.ok((await panel.locator('#chatTranscript').textContent()).includes('Round 18 from grok')),
+      'long multi-round transcript rendered');
+    await panel.locator('#chatTranscript').evaluate(async transcript => {
+      await document.fonts.ready;
+      await Promise.all(transcript.getAnimations({ subtree: true })
+        .filter(animation => animation.animationName === 'bubbleAppear')
+        .map(animation => animation.finished));
+    });
+
+    const before = await panel.evaluate(() => {
+      const transcript = document.querySelector('#chatTranscript');
+      const bubbles = transcript.querySelectorAll('.bubble-group');
+      const anchor = bubbles[Math.min(8, bubbles.length - 1)];
+      window.__longHistoryAnchor = anchor;
+      const containerTop = transcript.getBoundingClientRect().top;
+      transcript.scrollTop = Math.max(0, transcript.scrollTop + anchor.getBoundingClientRect().top - containerTop - 80);
+      return { htmlLength: transcript.innerHTML.length,
+        anchorTop: anchor.getBoundingClientRect().top - transcript.getBoundingClientRect().top };
+    });
+    await panel.evaluate(() => {
+      const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+      window.__transcriptParseMeasure = { descriptor, codeUnits: 0, assignments: 0 };
+      Object.defineProperty(Element.prototype, 'innerHTML', { ...descriptor,
+        set(value) {
+          if (this instanceof HTMLTemplateElement) {
+            window.__transcriptParseMeasure.codeUnits += String(value).length;
+            window.__transcriptParseMeasure.assignments += 1;
+          }
+          return descriptor.set.call(this, value);
+        },
+      });
+    });
+    const longSummary = `A deliberately long synthetic final summary. ${'This paragraph arrived after the completed multi-round discussion. '.repeat(80)}SUMMARY_EXACT_TAIL <script>must remain text</script>`;
+    const completed = { ...longHistory, busy: false, status: 'done', phase: 'summary', summary: longSummary,
+      summaries: { chatgpt: longSummary }, summaryProvider: 'chatgpt', currentCritiqueRound: 18 };
+    try {
+      await control({ type: 'test:transcriptState', state: completed });
+      await eventually(async () => assert.ok((await panel.locator('#chatTranscript').textContent()).includes('SUMMARY_EXACT_TAIL')),
+        'long summary appended');
+      const after = await panel.evaluate(() => {
+        const transcript = document.querySelector('#chatTranscript');
+        const measure = { ...window.__transcriptParseMeasure };
+        Object.defineProperty(Element.prototype, 'innerHTML', measure.descriptor);
+        const summary = [...transcript.querySelectorAll('.bubble-group.summary .bubble-content')].at(-1);
+        return { codeUnits: measure.codeUnits, assignments: measure.assignments,
+          tail: transcript.textContent.includes('SUMMARY_EXACT_TAIL'), escapedScript: summary?.textContent.includes('<script>must remain text</script>'),
+          parsedScript: Boolean(transcript.querySelector('script')), anchorPresent: transcript.contains(window.__longHistoryAnchor),
+          anchorTop: window.__longHistoryAnchor.getBoundingClientRect().top - transcript.getBoundingClientRect().top };
+      });
+      assert.ok(after.tail, 'final summary tail is present');
+      assert.equal(after.escapedScript, true, 'summary HTML-like text remains literal content');
+      assert.equal(after.parsedScript, false, 'summary did not create a script element');
+      assert.equal(after.anchorPresent, true, 'prior reading anchor DOM node was retained');
+      assert.ok(after.codeUnits < before.htmlLength * 0.4,
+        `summary transition parsed ${after.codeUnits} code units for ${before.htmlLength} existing HTML units`);
+      assert.ok(Math.abs(after.anchorTop - before.anchorTop) <= 1,
+        `reader position shifted from ${before.anchorTop} to ${after.anchorTop} within the transcript`);
+      checks.push({ scenario: 'long-history-summary-incremental-render', status: 'pass',
+        historyHtmlCodeUnits: before.htmlLength, parsedCodeUnits: after.codeUnits,
+        templateAssignments: after.assignments, retainedReadingPosition: true });
+    } finally {
+      await panel.evaluate(() => {
+        const measure = window.__transcriptParseMeasure;
+        if (measure) Object.defineProperty(Element.prototype, 'innerHTML', measure.descriptor);
+        delete window.__transcriptParseMeasure;
+      });
+    }
+  }
   await control({ type: 'test:scenario', scenario: 'setup' });
   await panel.locator('[data-provider-toggle="meta"]').waitFor();
   const enabledIds = await panel.locator('[data-provider-toggle][aria-pressed="true"]').evaluateAll(nodes => nodes.map(n => n.dataset.providerToggle));
@@ -284,7 +371,7 @@ async function exercise(panel, settings, control, label) {
   const input = panel.locator('#manualReplyInput');
   await editor.waitFor({ state: 'visible' });
   await panel.locator('#saveManualReplyBtn').click();
-  await eventually(async () => assert.match(await panel.locator('#manualReplyStatus').innerText(), /1.*12,000/), 'empty repair validation');
+  await eventually(async () => assert.match(await panel.locator('#manualReplyStatus').innerText(), /1.*250,000/), 'empty repair validation');
   const draft = 'Synthetic manual reply 保留草稿 <script>literal</script>';
   await input.fill(draft);
   for (const locale of ['ja', 'zh_TW', 'en']) {
@@ -346,8 +433,16 @@ async function exercise(panel, settings, control, label) {
     await edit.click();
     await editor.waitFor({ state: 'visible' });
     assert.equal(await input.inputValue(), rawReply);
-    const complete = `${rawReply}\nThe complete ending.`;
-    await input.fill(complete);
+    const paragraph = '長回覆續段 🌊 '.repeat(40).trimEnd();
+    const complete = `${rawReply}\n\n${`${paragraph}\n\n`.repeat(120)}The complete ending.`;
+    assert.ok(complete.length > 12_000);
+    // Inject the complete clipboard payload at once so the test exercise is
+    // about the editor and storage, independent of Playwright's fill operation.
+    await input.evaluate((element, content) => {
+      element.value = content;
+      element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+    }, complete);
+    assert.equal(await input.inputValue(), complete);
     const saveEdit = panel.locator('#saveManualReplyBtn');
     await saveEdit.click();
     await panel.getByText(uiText('回覆已套用，尚未存入本機。你可以再按一次儲存。','en'), { exact: true }).waitFor();
@@ -362,7 +457,7 @@ async function exercise(panel, settings, control, label) {
     await edit.click();
     assert.equal(await input.inputValue(), complete);
     await panel.locator('#cancelManualReplyBtn').click();
-    checks.push({ scenario: 'live-departure-and-completed-reply-edit', status: 'pass' });
+    checks.push({ scenario: 'live-departure-and-completed-reply-edit', status: 'pass', manualReplyCodeUnits: complete.length });
   }
   if (label === 'standalone-480') {
     const archiveResult = await control({ type: 'test:archiveRegression' });

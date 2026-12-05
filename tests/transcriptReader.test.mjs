@@ -115,20 +115,42 @@ function parseHtml(html) {
   return fragment;
 }
 
-function fixture() {
+function fixture(localizeFragment) {
   const element = new FixtureContainer();
   const latestButton = {hidden: true, handlers: {}, addEventListener(type, handler) { this.handlers[type] = handler; }};
   const announcement = {textContent: ""};
+  const parsed = [];
   const documentObject = {createElement(name) {
     assert.equal(name, "template");
     const template = {content: null};
-    Object.defineProperty(template, "innerHTML", {set(value) { template.content = parseHtml(value); }});
+    Object.defineProperty(template, "innerHTML", {set(value) { parsed.push(value); template.content = parseHtml(value); }});
     return template;
   }};
   let locale = "EN";
   const translate = value => `${locale}:${value}`;
-  return {element, latestButton, announcement, setLocale(value) { locale = value; }, reader: createTranscriptReader({element, latestButton, announcement, documentObject, translate})};
+  return {element, latestButton, announcement, parsed, setLocale(value) { locale = value; }, reader: createTranscriptReader({
+    element, latestButton, announcement, documentObject, translate,
+    localizeFragment: fragment => localizeFragment?.(fragment, locale),
+  })};
 }
+
+test("summary updates parse only changed blocks and keep historical nodes in order", () => {
+  const f = fixture();
+  const history = Array.from({length: 28}, (_, index) => `<p id="round-${index}">${"先前的發言".repeat(1500)}</p>`);
+  f.reader.render([...history, '<p id="summary">正在總結</p>']);
+  const retained = f.element.childNodes.slice(0, history.length);
+  f.parsed.length = 0;
+  const complete = `<p id="summary">${"總結正文".repeat(8000)}最後一字</p>`;
+  f.reader.render([...history, complete]);
+
+  assert.deepEqual(f.parsed.map(block => block.length), [complete.length]);
+  assert.ok(f.parsed[0] === complete);
+  assert.deepEqual(f.element.childNodes.slice(0, -1), retained);
+  assert.match(f.element.childNodes.at(-1).textContent, /最後一字$/);
+  f.parsed.length = 0;
+  f.reader.render([...history, complete]);
+  assert.deepEqual(f.parsed, []);
+});
 
 test("render preserves unchanged top-level nodes and keeps a mid-transcript reading position", () => {
   const f = fixture();
@@ -172,6 +194,20 @@ test("locale-only rendering can update content without announcing a new reply", 
   assert.equal(f.element.scrollTop, 200);
   assert.equal(f.announcement.textContent, "既有公告");
   assert.equal(f.latestButton.hidden, false);
+});
+
+test("refreshing the locale reparses unchanged markup without announcing new content", () => {
+  const f = fixture((fragment, locale) => {
+    const label = fragment.childNodes[0].childNodes[0];
+    label.nodeValue = `${locale}:${label.nodeValue}`;
+  });
+  const blocks = ["<p>判決</p>"];
+  f.reader.render(blocks);
+  assert.equal(f.element.textContent, "EN:判決");
+  f.setLocale("JA");
+  f.reader.render(blocks, {announce: false, refreshLocale: true});
+  assert.equal(f.element.textContent, "JA:判決");
+  assert.equal(f.announcement.textContent, "");
 });
 
 test("unchanged rendering preserves node identity and reading position", () => {

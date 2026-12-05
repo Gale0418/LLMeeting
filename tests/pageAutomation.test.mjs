@@ -415,7 +415,7 @@ test("aiDebate:readCurrentConversation RPC returns the exact read-only transcrip
   assert.deepEqual(f.untouched, { click: 0, focus: 0, scroll: 0 });
 });
 
-test("current conversation RPC rejects active generation, service errors, and a single message over its safety cap", async () => {
+test("current conversation RPC rejects active generation and service errors", async () => {
   const generating = conversationFixture([{ role: "AI", text: "部分生成" }], { generating: true });
   const generatingReader = await loadProviderPageTestContext(generating.context);
   await assert.rejects(
@@ -430,15 +430,30 @@ test("current conversation RPC rejects active generation, service errors, and a 
     error => error.code === "PROVIDER_PAGE_ERROR",
   );
 
-  const overlong = conversationFixture([{ role: "AI", text: "x".repeat(250001) }]);
-  const reader = await loadProviderPageTestContext(overlong.context);
-  await assert.rejects(
-    reader.aiDebateProviderPageTest.readCurrentConversation({ provider: "grok" }),
-    error => error.code === "PROVIDER_CONVERSATION_MESSAGE_TOO_LONG",
-  );
-  for (const f of [generating, serviceError, overlong]) {
+  for (const f of [generating, serviceError]) {
     assert.deepEqual(f.untouched, { click: 0, focus: 0, scroll: 0 });
   }
+});
+
+test("a single oversized linked reply preserves a bounded, well-formed tail and reports its omission", async () => {
+  const older = "舊問題";
+  const latest = `${"🪸".repeat(125001)}末`;
+  const fixture = conversationFixture([{ role: "User", text: older }, { role: "AI", text: latest }]);
+  const context = await loadProviderPageTestContext(fixture.context);
+  const result = await context.aiDebateProviderPageTest.readCurrentConversation({ provider: "grok" });
+
+  const [reply] = result.messages;
+  assert.equal(result.messageCount, 2);
+  assert.equal(result.loadedMessageCount, 1);
+  assert.equal(reply.role, "AI");
+  assert.ok(reply.text.isWellFormed());
+  assert.ok(latest.endsWith(reply.text));
+  assert.match(result.content, /末$/);
+  assert.ok(result.content.length <= 250000);
+  assert.equal(result.omission.omittedMessages, 2);
+  assert.equal(result.omission.omittedChars, older.length + latest.length - reply.text.length);
+  assert.equal(result.omission.reason, "capture-limit");
+  assert.deepEqual(fixture.untouched, { click: 0, focus: 0, scroll: 0 });
 });
 
 test("current conversation reader returns the latest complete messages when aggregate history exceeds its cap", async () => {
@@ -860,7 +875,7 @@ test("Grok readiness recognizes the localized live composer structure", async ()
 test("provider content script uses a replaceable versioned listener after extension reload", async () => {
   const script = await readFile("src/content/provider-page.js", "utf8");
 
-  assert.match(script, /CONTENT_SCRIPT_VERSION = "0\.5\.4-driver\.21"/);
+  assert.match(script, /CONTENT_SCRIPT_VERSION = "0\.5\.4-driver\.22"/);
   assert.match(script, /"aiDebate:getCapabilities": getCapabilities/);
   assert.match(script, /__aiDebateContentVersion/);
   assert.match(script, /onMessage\.removeListener\(globalThis\.__aiDebateContentMessageListener\)/);
@@ -881,7 +896,7 @@ test("same-version content reinjection replaces the listener without duplicating
   assert.equal(listeners.size, 1);
   assert.notEqual(context.__aiDebateContentMessageListener, previous);
   const response = await new Promise(resolve => context.__aiDebateContentMessageListener({ type: "aiDebate:getCapabilities" }, {}, resolve));
-  assert.equal(response.contentScriptVersion, "0.5.4-driver.21");
+  assert.equal(response.contentScriptVersion, "0.5.4-driver.22");
 });
 
 test("failed content initialization cannot poison the next injection", async () => {

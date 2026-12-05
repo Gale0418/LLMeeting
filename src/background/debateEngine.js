@@ -18,7 +18,7 @@ import {
   providersInOrder,
 } from "../shared/providers.js";
 import { contextBlockCharLimit, formatSpeakerBlock, normalizeText } from "../shared/text.js";
-import { isRecoverableReply, MAX_MANUAL_REPLY_CHARS, normalizePastedReply } from "../shared/meetingRecovery.js";
+import { isRecoverableReply, MANUAL_REPLY_LIMIT_MESSAGE, MAX_MANUAL_REPLY_CHARS, normalizePastedReply } from "../shared/meetingRecovery.js";
 
 function emptyProviderMap(providerIds = PROVIDER_IDS) {
   return Object.fromEntries(providerIds.map((providerId) => [providerId, ""]));
@@ -325,7 +325,7 @@ ${rawProviderContent}`
       throw new Error("這段訊息已變更或不是故障回覆，請重新確認。");
     }
     if (typeof content !== "string" || !content.trim() || content.length > MAX_MANUAL_REPLY_CHARS) {
-      throw new Error(`請貼上完整 AI 回覆（1–${MAX_MANUAL_REPLY_CHARS.toLocaleString("en-US")} 字元）。`);
+      throw new Error(MANUAL_REPLY_LIMIT_MESSAGE);
     }
     const text = normalizePastedReply(provider, content);
     if (!text || isRecoverableReply(text)) throw new Error("請貼上 AI 的回答，不能貼上 LLMeeting 錯誤訊息。");
@@ -351,7 +351,7 @@ ${rawProviderContent}`
       throw new Error("這段訊息已變更或不是可編輯的成功回覆，請重新確認。");
     }
     if (typeof content !== "string" || !content.trim() || content.length > MAX_MANUAL_REPLY_CHARS) {
-      throw new Error(`請貼上完整 AI 回覆（1–${MAX_MANUAL_REPLY_CHARS.toLocaleString("en-US")} 字元）。`);
+      throw new Error(MANUAL_REPLY_LIMIT_MESSAGE);
     }
     const text = normalizePastedReply(provider, content);
     if (!text || isRecoverableReply(text)) throw new Error("請貼上 AI 的回答，不能貼上 LLMeeting 錯誤訊息。");

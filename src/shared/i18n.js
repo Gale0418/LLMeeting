@@ -305,8 +305,12 @@ export function translateUiMarkup(html, documentObject = globalThis.document) {
   if (!documentObject?.createElement) return String(html ?? "");
   const template = documentObject.createElement("template");
   template.innerHTML = String(html ?? "");
-  translateMarkupTree(template.content, (source) => uiText(source));
+  translateUiFragment(template.content);
   return template.innerHTML;
+}
+
+export function translateUiFragment(fragment) {
+  translateMarkupTree(fragment, (source) => uiText(source));
 }
 
 /** Re-apply the selected locale to an existing static UI tree without touching form values. */

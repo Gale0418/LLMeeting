@@ -13,8 +13,8 @@ import { normalizeRoundNumber } from "../shared/text.js";
 import { buildDebugReport } from "../shared/debugReport.js";
 import { renderSessionHealth } from "./sessionHealth.js";
 import { recoveryPromptControls, copyOriginalPrompt, restoreOriginalPromptFields } from "./recoveryPrompt.js";
-import { isRecoverableReply, pendingReplyRepairs, MAX_MANUAL_REPLY_CHARS } from "../shared/meetingRecovery.js";
-import { uiText, translateUiMarkup } from "../shared/i18n.js";
+import { isRecoverableReply, pendingReplyRepairs, MANUAL_REPLY_LIMIT_MESSAGE, MAX_MANUAL_REPLY_CHARS } from "../shared/meetingRecovery.js";
+import { uiText, translateUiFragment, translateUiMarkup } from "../shared/i18n.js";
 import { initializeLocale } from "./localeControls.js";
 import { createTranscriptReader } from "./transcriptReader.js";
 import { attachStarterQuestions, attachRecommendation } from "./recommendation.js";
@@ -50,6 +50,7 @@ const transcriptReader = createTranscriptReader({
   announcement: document.querySelector("#transcriptAnnouncement"),
   documentObject: document,
   translate: uiText,
+  localizeFragment: translateUiFragment,
 });
 let localeRenderPending = false;
 const progressBar = document.querySelector("#progressBar");
@@ -126,7 +127,7 @@ const fallbackProviderIds = PROVIDERS.map((provider) => provider.id);
 let selectedProviderSet = new Set(DEFAULT_ACTIVE_PROVIDER_IDS);
 let latestReadiness = {};
 let providerSelectionWrite = Promise.resolve();
-let lastRenderedChatHtml = null;
+let lastRenderedChatBlocks = null;
 let challengeScope = null;
 const challengeDecks = new Map();
 let lastRenderedIdeaKey = null;
@@ -249,7 +250,7 @@ saveManualReplyBtn?.addEventListener("click", async () => {
   if (!manualReplyTarget || recoveryActionPending) return;
   const content = manualReplyInput.value;
   if (!content.trim() || content.length > MAX_MANUAL_REPLY_CHARS) {
-    setManualReplyStatus("請貼上 1–12,000 字元的 AI 回覆；過長的內容請先精簡，內容不會自動截斷。");
+    setManualReplyStatus(MANUAL_REPLY_LIMIT_MESSAGE);
     return;
   }
   const currentReply = manualReplyContent(latestState, manualReplyTarget.provider, manualReplyTarget.phase);
@@ -279,9 +280,10 @@ saveManualReplyBtn?.addEventListener("click", async () => {
       ...(manualReplyTarget.mode === "edit" ? { mode: "edit" } : {}),
       expectedContent: isRecoverableReply(currentContent) ? currentContent : manualReplyTarget.expectedContent, content });
     if (!response?.ok) throw new Error(response?.error || "補入失敗，貼上的內容已保留。");
-    if (response.saved === false && submittedTarget.mode === "edit") {
+    if (response.saved === false) {
       if (manualReplyTarget === submittedTarget) {
         manualReplyTarget.expectedContent = response.appliedContent;
+        manualReplyTarget.mode = "edit";
         const current = await chrome.runtime.sendMessage({ type: "aiDebate:getState" });
         renderState(current?.state || response.state);
         if (manualReplyTarget === submittedTarget && submittedTarget.sessionId === latestState?.transcript?.sessionId &&
@@ -842,7 +844,7 @@ document.addEventListener("llmeeting:locale-changed", () => {
       statusText.textContent = uiText(latestState.message || latestState.status || "等待開始");
       renderProviderStatuses(latestState);
       updateProgressBar(latestState);
-      lastRenderedChatHtml = null;
+      lastRenderedChatBlocks = null;
       renderChatBubbles(latestState);
       if (chatTranscript && Number.isFinite(previousScroll)) chatTranscript.scrollTop = previousScroll;
       renderReplyRecoveryNotice(latestState);
@@ -1236,41 +1238,41 @@ function renderChatBubbles(state) {
   if (!transcript || (!transcript.originalQuestion && !transcript.roundZero)) {
     if (state.phase === "source-summary") {
       const sourceProvider = state.sourceProvider || state.summaryProvider || "chatgpt";
-      replaceChatTranscriptHTML(`
+      replaceChatTranscriptHTML([`
         <div class="round-divider">整理目前對話</div>
           <div class="bubble-group summary ${safeProviderClass(sourceProvider)} loading">
           <div class="bubble-meta">${escapeHTML(uiText(`${providerLabel(sourceProvider)} 正在總結`))}</div>
           <div class="bubble-content"><span class="loading-dots">${uiText("整理上下文中")}<span>.</span><span>.</span><span>.</span></span></div>
           ${replyRecoveryControls(state, sourceProvider, "source-summary", "", { allowBusyPending: true })}
          </div>
-      `);
+      `]);
       return;
     }
 
-    replaceChatTranscriptHTML(`<div class="empty-state">會議開始後，各家回覆會出現在這裡。比較觀點，也記得查證重要事實。</div>`);
+    replaceChatTranscriptHTML([`<div class="empty-state">會議開始後，各家回覆會出現在這裡。比較觀點，也記得查證重要事實。</div>`]);
     return;
   }
 
-  let html = "";
+  const blocks = [];
 
   if (transcript.roundZero) {
-    html += renderRoundZeroBubbles(transcript.roundZero);
+    blocks.push(renderRoundZeroBubbles(transcript.roundZero));
   } else {
-    html += `
+    blocks.push(`
       <div class="bubble-group user">
         <div class="bubble-meta">${escapeHTML(uiText(state.mode === "summary" ? "目前對話總結" : "使用者提問 🙋"))}</div>
         <div class="bubble-content">${escapeHTML(transcript.originalQuestion)}</div>
       </div>
-    `;
+    `);
   }
 
   // 2. 第一輪回答
   if (state.sourceProvider && (state.sourceSummary || (state.busy && hasManualReplyPendingSlot(state, state.sourceProvider, "source-summary")))) {
-    html += `<div class="bubble-group assistant ${safeProviderClass(state.sourceProvider)}">
+    blocks.push(`<div class="bubble-group assistant ${safeProviderClass(state.sourceProvider)}">
       <div class="bubble-meta">${escapeHTML(uiText(`${meetingSpeakerLabel(state, state.sourceProvider)} · 來源總結`))}</div>
       <div class="bubble-content">${state.sourceSummary ? formatReplyContent(state.sourceSummary) : `<span class="loading-dots">${uiText("整理上下文中")}<span>.</span><span>.</span><span>.</span></span>`}</div>
       ${replyRecoveryControls(state, state.sourceProvider, "source-summary", state.sourceSummary || "", { allowBusyPending: true })}
-    </div>`;
+    </div>`);
   }
   const answers = transcript.answers || {};
   const activeSet = new Set(state.activeProviders || fallbackProviderIds);
@@ -1279,27 +1281,27 @@ function renderChatBubbles(state) {
   // 檢查是否有任何啟用的 provider 開始有回答或在回答中
   const hasFirstRound = Array.from(activeSet).some(p => answers[p] || state.phase === "first-round");
   if (hasFirstRound) {
-    html += `<div class="round-divider">第一輪：各抒己見 📢</div>`;
+    blocks.push('<div class="round-divider">第一輪：各抒己見 📢</div>');
     for (const providerId of activeSet) {
       const content = answers[providerId];
       if (!content && state.phase === "first-round") {
         if (departedSet.has(providerId)) continue;
         const loadingLabel = hasManualReplyPendingSlot(state, providerId, "first-round") ? "思考生成中" : "等待開始";
-        html += `
+        blocks.push(`
             <div class="bubble-group assistant ${safeProviderClass(providerId)} loading">
             <div class="bubble-meta">${escapeHTML(meetingSpeakerLabel(state, providerId))}</div>
             <div class="bubble-content"><span class="loading-dots">${uiText(loadingLabel)}<span>.</span><span>.</span><span>.</span></span></div>
             ${replyRecoveryControls(state, providerId, "first-round", "", { allowBusyPending: true })}
           </div>
-        `;
+        `);
       } else if (content) {
-        html += `
+        blocks.push(`
           <div class="bubble-group assistant ${safeProviderClass(providerId)}">
             <div class="bubble-meta">${escapeHTML(meetingSpeakerLabel(state, providerId))}</div>
             <div class="bubble-content">${formatReplyContent(content)}</div>
             ${replyRecoveryControls(state, providerId, "first-round", content, { allowBusyPending: true })}
           </div>
-        `;
+        `);
       }
     }
   }
@@ -1319,15 +1321,15 @@ function renderChatBubbles(state) {
 
     const userMessage = critiques.USER;
     if (userMessage) {
-      html += `
+      blocks.push(`
         <div class="bubble-group user">
           <div class="bubble-meta">${escapeHTML(uiText("使用者插話 🙋"))}</div>
           <div class="bubble-content">${formatContent(userMessage)}</div>
         </div>
-      `;
+      `);
     }
 
-    html += `<div class="round-divider">${uiText(`${zhRoundLabel(roundNumber + 1)}：交叉評析 ${critiqueRounds.length > 1 ? `${roundNumber}/${critiqueRounds.length}` : ""} ⚡`)}</div>`;
+    blocks.push(`<div class="round-divider">${uiText(`${zhRoundLabel(roundNumber + 1)}：交叉評析 ${critiqueRounds.length > 1 ? `${roundNumber}/${critiqueRounds.length}` : ""} ⚡`)}</div>`);
     for (const providerId of activeSet) {
       const content = critiques[providerId];
       if (!content && isActiveRound) {
@@ -1336,35 +1338,35 @@ function renderChatBubbles(state) {
           const phase = roundNumber === 1 ? "critique" : `critique-${roundNumber}`;
           const loadingLabel = hasManualReplyPendingSlot(state, providerId, phase)
             ? (userMessage ? "思考生成中" : "撰寫互評中") : "等待開始";
-          html += `
+          blocks.push(`
             <div class="bubble-group assistant ${safeProviderClass(providerId)} loading">
               <div class="bubble-meta">${escapeHTML(uiText(`${meetingSpeakerLabel(state, providerId)} ${userMessage ? "回應中" : "評析中"}`))}</div>
               <div class="bubble-content"><span class="loading-dots">${uiText(loadingLabel)}<span>.</span><span>.</span><span>.</span></span></div>
               ${replyRecoveryControls(state, providerId, phase, "", { allowBusyPending: true })}
             </div>
-          `;
+          `);
         }
       } else if (content) {
-        html += `
+        blocks.push(`
             <div class="bubble-group assistant ${safeProviderClass(providerId)} critique">
             <div class="bubble-meta">${escapeHTML(uiText(`${meetingSpeakerLabel(state, providerId)} ${userMessage ? "回應" : "評析"}`))}</div>
             <div class="bubble-content">${formatReplyContent(content)}</div>
             ${replyRecoveryControls(state, providerId, roundNumber === 1 ? "critique" : `critique-${roundNumber}`, content, { allowBusyPending: isActiveRound })}
           </div>
-        `;
+        `);
       }
     }
   });
 
   // 4. 揭曉或總結
   if (state.reveal) {
-    html += `
+    blocks.push(`
       <div class="round-divider">揭曉輪 🕵️</div>
       <div class="bubble-group summary reveal">
         <div class="bubble-meta">${escapeHTML(uiText("遊戲揭曉"))}</div>
         <div class="bubble-content">${formatReplyContent(state.reveal.content || state.summary)}</div>
       </div>
-    `;
+    `);
     const revealReactions = state.reveal.reactions || {};
     const revealProviders = state.activeProviders || Object.keys(revealReactions);
     revealProviders.forEach((providerId) => {
@@ -1375,41 +1377,41 @@ function renderChatBubbles(state) {
       const label = state.reveal.anonymous
         ? anonymousLabel || uiText("匿名參與者（暱稱未取得）")
         : providerLabel(providerId);
-      html += `
+      blocks.push(`
         <div class="bubble-group assistant ${safeProviderClass(providerId)} reveal-reaction">
           <div class="bubble-meta">${escapeHTML(uiText(`${label} 的揭曉反應`))}</div>
            <div class="bubble-content">${reaction ? formatReplyContent(reaction) : `<span class="loading-dots">${uiText("思考生成中")}<span>.</span><span>.</span><span>.</span></span>`}</div>
           ${replyRecoveryControls(state, providerId, "reveal", reaction || "", { allowBusyPending: true })}
         </div>
-      `;
+      `);
     });
   } else if (!state.reveal && state.summaryStrategy === "allAnonymous" && (state.phase === "summary" || state.summary || Object.keys(state.summaries || {}).length)) {
-    html += '<div class="round-divider">全員匿名裁決 👑</div>';
+    blocks.push('<div class="round-divider">全員匿名裁決 👑</div>');
     const judges = [...new Set([...(state.activeProviders || []), state.summaryProvider])].filter(Boolean);
     for (const judge of judges) {
       const content = state.summaries?.[judge];
       if (!content && departedSet.has(judge)) continue;
-      html += `
+      blocks.push(`
         <div class="bubble-group summary${!content && state.busy ? " loading" : ""}">
           <div class="bubble-meta">${escapeHTML(uiText(`${meetingSpeakerLabel(state, judge)} 的總結`))}</div>
           ${state.summaryStale === true ? `<p class="reply-recovery-note">${escapeHTML(uiText("這份總結依據的是修改前的回覆。"))}</p>` : ""}
           <div class="bubble-content">${content ? formatReplyContent(content) : uiText(state.busy ? "彙整精華中…" : "總結未完成")}</div>
           ${replyRecoveryControls(state, judge, "summary", content || "", { allowBusyPending: true })}
-        </div>`;
+        </div>`);
     }
   } else if (state.phase === "summary" && !state.summary && !state.summaries?.[state.summaryProvider]) {
     const sumProvider = state.summaryProvider || "chatgpt";
-    html += `
+    blocks.push(`
       <div class="round-divider">最終總結 👑</div>
         <div class="bubble-group summary ${safeProviderClass(sumProvider)} loading">
         <div class="bubble-meta">${escapeHTML(uiText(`${meetingSpeakerLabel(state, sumProvider)} 總結裁決中`))}</div>
         <div class="bubble-content"><span class="loading-dots">${uiText("彙整精華中")}<span>.</span><span>.</span><span>.</span></span></div>
         ${replyRecoveryControls(state, sumProvider, "summary", "", { allowBusyPending: true })}
       </div>
-    `;
+    `);
   } else if (!state.reveal && (state.summary || state.summaries?.[state.summaryProvider])) {
     const sumProvider = state.summaryProvider || "chatgpt";
-    html += `
+    blocks.push(`
       <div class="round-divider">最終裁決 👑</div>
       <div class="bubble-group summary ${safeProviderClass(sumProvider)}">
         <div class="bubble-meta">${escapeHTML(uiText(`${meetingSpeakerLabel(state, sumProvider)} 總結裁決`))}</div>
@@ -1417,15 +1419,21 @@ function renderChatBubbles(state) {
         <div class="bubble-content">${formatReplyContent(state.summary || state.summaries?.[sumProvider] || "")}</div>
         ${replyRecoveryControls(state, sumProvider, "summary", state.summary || state.summaries?.[sumProvider])}
       </div>
-    `;
+    `);
   }
 
-  replaceChatTranscriptHTML(html);
+  replaceChatTranscriptHTML(blocks);
 }
 
 function renderRoundZeroBubbles(roundZero) {
   let html = `<div class="round-divider">${escapeHTML(uiText("第 0 輪：分頁對話與你的補充"))}</div>`;
-  for (const source of Array.isArray(roundZero?.sources) ? roundZero.sources : []) {
+  const sources = Array.isArray(roundZero?.sources) ? roundZero.sources : [];
+  const notice = sources.some(source => source.captureOmission)
+    ? "部分歷史對話超過擷取上限。下方顯示已擷取的內容。"
+    : sources.some(source => source.omission)
+      ? "送往 AI 的第 0 輪歷史引用已節錄。下方仍顯示已擷取的內容。" : "";
+  if (notice) html += `<p class="settings-note">${escapeHTML(uiText(notice))}</p>`;
+  for (const source of sources) {
     if (typeof source?.content !== "string") continue;
     const provider = source.provider || "unknown";
     html += `<div class="bubble-group assistant ${safeProviderClass(provider)}">
@@ -1442,20 +1450,21 @@ function renderRoundZeroBubbles(roundZero) {
   return html;
 }
 
-function replaceChatTranscriptHTML(html) {
-  if (!chatTranscript || html === lastRenderedChatHtml) {
+function replaceChatTranscriptHTML(blocks) {
+  if (!chatTranscript || (lastRenderedChatBlocks?.length === blocks.length &&
+      blocks.every((block, index) => block === lastRenderedChatBlocks[index]))) {
     return;
   }
   const openPrompts = [...(chatTranscript.querySelectorAll?.(".recovery-prompt details[open]") || [])]
     .map(details => ({ button: details.parentElement.querySelector("[data-copy-prompt-provider]"), prompt: details.querySelector("textarea")?.value }))
     .map(({button, prompt}) => ({ provider: button?.dataset.copyPromptProvider, phase: button?.dataset.copyPromptPhase, prompt }));
-  transcriptReader.render(translateUiMarkup(html), {announce: !localeRenderPending});
+  transcriptReader.render(blocks, { announce: !localeRenderPending, refreshLocale: localeRenderPending });
   restoreOriginalPromptFields(chatTranscript, latestState);
   for (const details of chatTranscript.querySelectorAll?.(".recovery-prompt details") || []) {
     const button = details.parentElement.querySelector("[data-copy-prompt-provider]");
     if (openPrompts.some(item => item.provider === button?.dataset.copyPromptProvider && item.phase === button?.dataset.copyPromptPhase && item.prompt === details.querySelector("textarea")?.value)) details.open = true;
   }
-  lastRenderedChatHtml = html;
+  lastRenderedChatBlocks = blocks;
 }
 
 function replyRecoveryControls(state, provider, phase, content, { allowBusyPending = false } = {}) {

@@ -172,7 +172,7 @@ test("side panel exposes accessible live status and progress semantics", async (
   assert.match(html, /檢查連線/);
   assert.match(html, /不用先檢查也能開始；啟動時會檢查必要模型。一般會議會開新對話/);
   assert.match(app, /progressContainer\?\.setAttribute\("aria-valuenow"/);
-  assert.match(app, /replaceChatTranscriptHTML\(html\)/);
+  assert.match(app, /transcriptReader\.render\(blocks,/);
 });
 
 test("critique phase rendering includes numbered critique phases", () => {

@@ -92,6 +92,7 @@ function submissionHarness({ holdWrite, cancelOnTab = false } = {}) {
   const job = { provider: "chatgpt", phase: "critique-4", round: 4, prompt: "Exact synthetic prompt\n完整原文" };
   const { context, clock } = clockHarness("", {
     PROVIDER_TAB_LOAD_TIMEOUT_MS: 60000,
+    LINKED_TAB_LOAD_TIMEOUT_MS: 30000,
     JSON, Number, isProviderId, updateProviderDiagnostic, rememberRecoveryPrompt, boundRecoveryPrompts,
     enqueueStateStorage: createStateStorageQueue(), safePersistState,
     STORAGE_KEY: "test-state", MAX_DEBUG_EVENTS: 100, MAX_PERSISTED_TEXT_CHARS: 12000, MAX_PERSISTED_TRANSCRIPT_CHARS: 120000,

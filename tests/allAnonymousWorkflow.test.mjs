@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DebateEngine } from "../src/background/debateEngine.js";
+import { originalRecoveryPrompt } from "../src/shared/recoveryPrompts.js";
+import { copyOriginalPrompt, recoveryPromptControls } from "../src/sidepanel/recoveryPrompt.js";
 
-const PROVIDER_CONTENT_VERSION = "0.5.4-driver.21";
+const PROVIDER_CONTENT_VERSION = "0.5.4-driver.22";
 
 function createChromeMock({ failSummaryProvider, failSubmit = [], failRead = [], serverOverload = [], pendingReads = [], pauseFirstRead, pauseFirstReadProvider, pauseReadPhase = "first-round", navigateAfterConversationRead = "", navigateAfterConversationReadiness = "", pendingAfterConversationReadiness = "", navigateAfterSubmit = {}, transitionOnSubmit = {}, transitionOnRead = {}, initialUrl = "chrome://newtab/", initialCurrentState, conversationReplies = {} } = {}) {
   const tabs = new Map();
@@ -322,6 +324,52 @@ test('linked round zero stops if its selected tab has a different pending URL du
     assert.equal(response.ok, false);
     assert.match(response.error, /對話分頁已切換/);
     assert.equal(mock.sent.some((message) => message.type === 'aiDebate:submitPrompt'), false);
+  });
+});
+
+test("changed linked conversations retain each exact unsent user-turn prompt and resume other replies after repair", async () => {
+  await quickly(async () => {
+    const mock = createChromeMock({ initialUrl: "https://chatgpt.com/c/selected" });
+    const grokTab = await mock.chrome.tabs.create({ url: "https://grok.com/c/selected" });
+    let savedState;
+    mock.chrome.storage.local.set = async (values) => {
+      if (values["aiDebate.currentState"]) savedState = structuredClone(values["aiDebate.currentState"]);
+    };
+    await loadWorker(mock, "linked-interaction-recovery-prompt");
+    const initial = await dispatchAndWait(mock, { type: "aiDebate:start", mode: "chat", question: "原問題",
+      activeProviders: ["chatgpt", "grok", "gemini"], hookedTabs: { chatgpt: 1, grok: grokTab.id }, skipSummary: true }, "首輪完成");
+    const text = "使用者新補充\n保留排版與尾端文字 🪸";
+    const preview = DebateEngine.restore(initial.state.transcript);
+    const expected = Object.fromEntries(preview.buildUserMessageJobs(text, preview.addChatRound(text))
+      .map(({ provider, prompt }) => [provider, prompt]));
+    for (const [id, url] of [[1, "https://chatgpt.com/c/other"], [grokTab.id, "https://grok.com/c/other"]]) {
+      await mock.chrome.tabs.update(id, { url, pendingUrl: url });
+    }
+    const submissions = () => mock.sent.filter(message => message.type === "aiDebate:submitPrompt" && message.phase === "critique");
+    let { state } = await dispatchAndWait(mock, { type: "aiDebate:nextRound", action: "user_message", text }, "連結分頁切換後暫停");
+    for (const provider of ["chatgpt", "grok"]) {
+      const fault = state.transcript.critiqueRounds[0][provider];
+      assert.match(fault, /指定的對話分頁已切換/);
+      assert.equal(originalRecoveryPrompt(state, provider, "critique"), expected[provider]);
+      assert.equal(originalRecoveryPrompt(savedState, provider, "critique"), expected[provider]);
+      assert.deepEqual(submissions(), []);
+      assert.match(recoveryPromptControls(state, provider, "critique", { translate: text => text, escape: text => text }), /複製原提示/);
+      const button = { dataset: { copyPromptProvider: provider, copyPromptPhase: "critique" },
+        closest: () => ({ querySelector: () => ({}) }) };
+      const copied = [];
+      await copyOriginalPrompt(button, state, { clipboard: { async writeText(prompt) { copied.push(prompt); } }, translate: text => text });
+      assert.deepEqual(copied, [expected[provider]]);
+      const repair = await mock.dispatch({ type: "aiDebate:repairReply", provider, phase: "critique",
+        sessionId: state.transcript.sessionId, expectedContent: fault, content: `${provider} 人工回覆` });
+      assert.equal(repair.ok, true, repair.error);
+      if (provider === "chatgpt") state = await waitForState(mock, next => !next.busy && next.repairPause &&
+        next.transcript.critiqueRounds[0].grok?.startsWith("[錯誤："), "第二個分頁切換後暫停");
+    }
+    const finished = await waitForState(mock, state => !state.busy && !state.repairPause, "其他 AI 續跑");
+    assert.deepEqual(submissions().map(({ provider, prompt }) => [provider, prompt]), [["gemini", expected.gemini]]);
+    assert.equal(finished.transcript.critiqueRounds[0].chatgpt, "chatgpt 人工回覆");
+    assert.equal(finished.transcript.critiqueRounds[0].grok, "grok 人工回覆");
+    assert.deepEqual(finished.recoveryPrompts, {});
   });
 });
 

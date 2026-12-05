@@ -1,6 +1,6 @@
 <!-- Generated materialized view. Do not edit directly; rebuild from canonical MissionCenter files. -->
 <!-- Deprecated compatibility view: focus.md is generated from tasks.md only and must never be edited or treated as a second lifecycle source. -->
-<!-- mission-center-derived schema=1.0 fingerprint-format=sha256-v2-lf source-fingerprint=9b8dfa7347d62a5436d531de6dd123010f7bba7e2b25fba28b8759ceea704984 -->
+<!-- mission-center-derived schema=1.0 fingerprint-format=sha256-v2-lf source-fingerprint=3024c5f485e68cabcbe32993791f52297432ee0634b531f88f0e225b21caed4b -->
 # P0 焦點
 
 - 唯一真實來源: `tasks.md`

@@ -1,0 +1,69 @@
+{
+  "task": "LLM-T82",
+  "version": "0.5.4",
+  "driver": "0.5.4-driver.22",
+  "recordedAt": "2026-12-05T17:59:20+08:00",
+  "gitTarget": "Gale0418/LLMeeting main",
+  "baseCommit": "ef21e42d081cfcc22a936fa61ec3ca9e96e5b89e",
+  "nodeTests": 682,
+  "checkedModuleSyntax": 29,
+  "browser": {
+    "standalone": 102,
+    "native": 52,
+    "pageErrors": 0,
+    "syntheticProvidersOnly": true,
+    "manualReplyCodeUnits": 43405,
+    "reportSha256": "107ada066c44aa43c36ed2340adfed508974a728d735c40a6064c3c9ede365ec"
+  },
+  "package": {
+    "files": 59,
+    "bytes": 2926987,
+    "sha256": "425b4d6a7ed474309b3fa7b6dc29db6eb147c39d4641b41a28bc4b3e39a6ad67",
+    "matchesWorkspace": true
+  },
+  "poteto": {
+    "prompt": "https://x.com/poteto/status/2126754224843473374",
+    "speed": {
+      "operation": "長會議最終摘要提示組稿",
+      "rounds": 24,
+      "providers": 5,
+      "syntheticInputCodeUnits": 4680000,
+      "samplesPerVersion": 30,
+      "warmups": 6,
+      "headMedianMs": 164.057,
+      "candidateMedianMs": 24.208,
+      "outputIdentical": true
+    },
+    "reduction": {
+      "initialJavaScriptLines": 15876,
+      "removedRuntimeLines": 10,
+      "reason": "Git 歷史與全庫引用核對確認舊接續草稿只剩自己的測試。第 0 輪現在使用 buildRoundZero。"
+    },
+    "properties": {
+      "testFile": "tests/potetoProperties.test.mjs",
+      "groups": 3,
+      "seededRoundZero": 120,
+      "narrowUnicodeBudgets": 128,
+      "repairedMeetings": 48
+    },
+    "invariant": "當固定提示框架與使用者補充合計不超過 60,000 碼元時，可用額度等於 60,000 減去框架與補充。來源摘要扣除後，送出的舊對話引用與省略提示合計受剩餘額度限制，所以組裝總長不超過 60,000 碼元。",
+    "counterexample": {
+      "assumption": "所有第 0 輪提示均不超過 60,000 碼元",
+      "userNoteCodeUnits": 60000,
+      "promptCodeUnits": 60093,
+      "sentOldQuote": false,
+      "explanation": "程式優先保留使用者完整補充及必要框架，因此只有符合前提的輸入受總長上限約束。"
+    }
+  },
+  "codeRabbit": {
+    "status": "review_completed",
+    "approvedScope": "目前與歷史原始碼、測試、語系、產品文件與歷史設計計畫",
+    "excluded": "二進位及圖片資產、依賴鎖檔、MissionCenter 營運紀錄、本機輸出",
+    "reviewedFiles": 138,
+    "issues": 0,
+    "runs": 1,
+    "limitPerHour": 3,
+    "limitPerRun": 150
+  },
+  "remaining": "五家登入態長會議待核對送達與回覆，LLM-T82 維持 Review。"
+}

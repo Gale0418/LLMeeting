@@ -221,10 +221,25 @@ export function buildInteractionPrompt({
   const usesPreviousCritiques = roundNumber > 1;
   const sourceMap = usesPreviousCritiques ? previousCritiques : answers;
   const resolvedLabels = resolveSpeakerLabels(speakerLabels, anonymizeSpeakers);
+  const preparedSources = new Map(others.map((provider) => [
+    provider.id,
+    prepareSpeakerContent(sourceMap[provider.id], { anonymizeSpeakers, speakerLabels: resolvedLabels }),
+  ]));
   const availableOthers = others.filter((provider) => {
-    const content = prepareSpeakerContent(sourceMap[provider.id], { anonymizeSpeakers, speakerLabels: resolvedLabels });
+    const content = preparedSources.get(provider.id);
     return typeof content === "string" && content.trim() && !isRecoverableReply(content);
   });
+  const quotedSources = new Map(others.map((provider) => {
+    const content = sourceMap[provider.id];
+    const missingLabel = usesPreviousCritiques ? "[沒有取得上一輪發言]" : "[沒有取得回答]";
+    const prepared = content && !isRecoverableReply(content)
+      ? preparedSources.get(provider.id)
+      : prepareSpeakerContent(quotedSpeakerContent(content, missingLabel), {
+        anonymizeSpeakers,
+        speakerLabels: resolvedLabels,
+      });
+    return [provider.id, prepared];
+  }));
 
   const getLabel = (p) => resolvedLabels[p.id];
   const availableLabels = availableOthers.map(getLabel);
@@ -299,13 +314,7 @@ export function buildInteractionPrompt({
     const quotedBlocks = others
       .map((provider) => formatSpeakerBlock(
         getLabel(provider),
-        prepareSpeakerContent(
-          quotedSpeakerContent(
-            sourceMap[provider.id],
-            usesPreviousCritiques ? "[沒有取得上一輪發言]" : "[沒有取得回答]",
-          ),
-          { anonymizeSpeakers, speakerLabels: resolvedLabels },
-        ),
+        quotedSources.get(provider.id),
         { maxChars: blockLimit },
       ))
       .join("\n\n");
@@ -371,33 +380,51 @@ export function buildFinalSummaryPrompt({
   const includeAnswers = !lastRoundOnly || rounds.length === 0;
   const userBlockCount = rounds.filter((roundCritiques) => roundCritiques?.USER).length;
   const blockCount = providersList.length * ((includeAnswers ? 1 : 0) + rounds.length) + userBlockCount;
+  const prepare = (content) => prepareSpeakerContent(content, {
+    anonymizeSpeakers,
+    speakerLabels: resolvedLabels,
+  });
+  const preparedAnswers = includeAnswers
+    ? Object.fromEntries(providersList.map((provider) => [
+      provider.id,
+      prepare(quotedSpeakerContent(answers[provider.id], "[沒有取得回答]")),
+    ]))
+    : {};
+  const preparedRounds = rounds.map((roundCritiques) => ({
+    hasUser: Boolean(roundCritiques.USER),
+    user: roundCritiques.USER ? prepare(roundCritiques.USER) : "",
+    critiques: Object.fromEntries(providersList.map((provider) => [
+      provider.id,
+      prepare(quotedSpeakerContent(roundCritiques[provider.id], "[沒有取得互評]")),
+    ])),
+  }));
 
   const buildPrompt = (blockLimit) => {
     const answerBlocks = providersList.map((provider) =>
       formatSpeakerBlock(
         labelFor(provider),
-        prepareSpeakerContent(quotedSpeakerContent(answers[provider.id], "[沒有取得回答]"), { anonymizeSpeakers, speakerLabels: resolvedLabels }),
+        preparedAnswers[provider.id] || "",
         { maxChars: blockLimit },
       ),
     ).join("\n\n");
-  const answerSection = includeAnswers
-    ? ["第一輪回答:", answerBlocks, ""]
-    : [];
-  const critiqueSections = rounds.map((roundCritiques, index) => {
-    let text = `${zhRoundLabel((critiqueRoundNumber ?? index + 1) + 1)}互評:\n`;
-    if (roundCritiques.USER) {
-      text += "[人類補充發言]:\n" + clipText(prepareSpeakerContent(roundCritiques.USER, { anonymizeSpeakers, speakerLabels: resolvedLabels }), blockLimit) + "\n\n";
-    }
-    const critiqueBlocks = providersList.map((provider) =>
-      formatSpeakerBlock(
-        labelFor(provider),
-        prepareSpeakerContent(quotedSpeakerContent(roundCritiques[provider.id], "[沒有取得互評]"), { anonymizeSpeakers, speakerLabels: resolvedLabels }),
-        { maxChars: blockLimit },
-      ),
-    ).join("\n\n");
-    text += critiqueBlocks;
-    return text;
-  }).join("\n\n");
+    const answerSection = includeAnswers
+      ? ["第一輪回答:", answerBlocks, ""]
+      : [];
+    const critiqueSections = preparedRounds.map((roundCritiques, index) => {
+      let text = `${zhRoundLabel((critiqueRoundNumber ?? index + 1) + 1)}互評:\n`;
+      if (roundCritiques.hasUser) {
+        text += "[人類補充發言]:\n" + clipText(roundCritiques.user, blockLimit) + "\n\n";
+      }
+      const critiqueBlocks = providersList.map((provider) =>
+        formatSpeakerBlock(
+          labelFor(provider),
+          roundCritiques.critiques[provider.id],
+          { maxChars: blockLimit },
+        ),
+      ).join("\n\n");
+      text += critiqueBlocks;
+      return text;
+    }).join("\n\n");
 
   return [
     "原問題:",

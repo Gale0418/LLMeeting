@@ -36,6 +36,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       await saveAndBroadcast();
       return { ok: true, state };
     }
+    if (message.type === 'test:transcriptState' && message.state?.transcript?.originalQuestion) {
+      state = message.state;
+      await saveAndBroadcast();
+      return { ok: true, state };
+    }
     if (message.type === 'test:archiveRegression') {
       const fixture = buildArchiveFixture();
       const archive = createMeetingArchive();
