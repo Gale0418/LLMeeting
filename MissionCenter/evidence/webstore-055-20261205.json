@@ -1,0 +1,47 @@
+{
+  "extensionId": "cjombmcmgifhanenolhaeepbpnlchjdp",
+  "phase": "preflight",
+  "preflightAt": "2026-12-05T18:11:43+08:00",
+  "sourceCommit": "269ceb47d147c7af171775386ddb87221dee4842",
+  "functionalBaseCommit": "e3edb5d0e74a49f5f7fb7056f1a11a964bc50394",
+  "package": {
+    "filename": "llmeeting-0.5.5.zip",
+    "version": "0.5.5",
+    "driverVersion": "0.5.5-driver.22",
+    "sha256": "53f11f368f2c02a982fc5d7212878d18f8f00582ecea4b911e0bf86f71fbfd08",
+    "entries": 59,
+    "bytes": 2917185,
+    "manifestChanges": [
+      "version"
+    ]
+  },
+  "tests": {
+    "node": {
+      "passed": 682,
+      "total": 682
+    },
+    "packageCrc": "pass",
+    "packageEntriesMatchSource": true,
+    "fiveProviderSignedInLongMeeting": "pending"
+  },
+  "driverValidationReused": "054-driver22-poteto-main-20261205.json",
+  "codeRabbit": {
+    "reusedForSameFunctionalCode": true,
+    "reviewedFiles": 138,
+    "issues": 0
+  },
+  "publicStore": {
+    "publishedVersion": "0.5.4",
+    "languages": [
+      "en",
+      "zh-TW",
+      "ja"
+    ]
+  },
+  "dashboard": {
+    "preflightStatus": "reauthenticationRequired",
+    "draftVersion": null,
+    "localizedDescriptionsVerified": false
+  },
+  "autoPublishRequested": true
+}
