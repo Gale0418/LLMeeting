@@ -1,6 +1,6 @@
 {
   "extensionId": "cjombmcmgifhanenolhaeepbpnlchjdp",
-  "phase": "preflight",
+  "phase": "submittedForReview",
   "preflightAt": "2026-12-05T18:11:43+08:00",
   "sourceCommit": "269ceb47d147c7af171775386ddb87221dee4842",
   "functionalBaseCommit": "e3edb5d0e74a49f5f7fb7056f1a11a964bc50394",
@@ -43,5 +43,22 @@
     "draftVersion": null,
     "localizedDescriptionsVerified": false
   },
-  "autoPublishRequested": true
+  "autoPublishRequested": true,
+  "webstore": {
+    "confirmedAt": "2026-12-05T18:14:50+08:00",
+    "draftVersion": "0.5.5",
+    "publishedVersionBeforeSubmission": "0.5.4",
+    "autoPublish": true,
+    "confirmationText": "你已將擴充功能提交審查",
+    "verifiedListingDescriptions": {
+      "en": 2402,
+      "zh-TW": 1087,
+      "ja": 1138
+    },
+    "verifiedListingClaims": [
+      "OWO+ free to use",
+      "uses signed-in web pages"
+    ],
+    "listingModified": false
+  }
 }
